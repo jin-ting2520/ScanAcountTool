@@ -1,0 +1,262 @@
+# 配置语法（obpy/v1）
+
+配置可以是 YAML（推荐）或 JSON。根节点是对象，最小可用配置只有一个 `name` 和 `requests`。
+
+## 1. 顶层字段
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `schema` | string | 否 | 固定 `obpy/v1` |
+| `name` | string | 是 | 配置名称，也用于结果库展示 |
+| `description` | string | 否 | 描述 |
+| `author` / `version` | string | 否 | 作者与版本 |
+| `tags` | list | 否 | 标签 |
+| `defaults` | object | 否 | 所有请求的默认参数（见下） |
+| `shared_variables` | object | 否 | **每个运行批次计算一次**，所有账号共享 |
+| `variables` | object | 否 | **每个 combo 计算一次** |
+| `requests` | list | 是 | 请求链，至少一个 |
+| `classify` | list | 否 | 全局结果分类规则，按顺序匹配 |
+| `default_result` | string | 否 | 没有规则命中时的结果，默认 `valid` |
+| `default_label` | string | 否 | 默认结果标签 |
+| `hit_statuses` | list | 否 | 算作"命中"的状态，默认 `[paid]` |
+
+### defaults
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `timeout` | `20` | 单请求超时（秒） |
+| `retries` | `1` | 单请求网络失败重试次数 |
+| `retry_delay` | `1.0` | 重试基础间隔（秒），第 n 次重试乘 n |
+| `follow_redirects` | `true` | 跟随重定向 |
+| `verify_tls` | `true` | 校验 TLS 证书 |
+| `impersonate` | `null` | curl_cffi TLS 指纹：`chrome` / `firefox` / `safari` 等 |
+| `http_version` | `null` | `v1.1` / `v2` / `v3`，留空自动协商 |
+| `body_type` | `auto` | 请求体编码：`auto/form/json/raw` |
+
+## 2. 请求字段
+
+```yaml
+requests:
+  - id: login                 # 唯一 ID；默认 request_1...
+    method: POST              # GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS
+    url: "${host}/login"      # 支持 ${...} 模板
+    headers:
+      User-Agent: "${ua}"
+    params:                   # 可选；会交给 libcurl 做查询参数编码
+      lang: zh
+    body: "user=${urlencode(username)}&pass=${md5(password)}"
+    body_type: form           # auto / form / json / raw；可省略
+    timeout: 20               # 覆盖 defaults
+    retries: 0
+    retry_delay: 1
+    follow_redirects: true
+    verify_tls: true
+    impersonate: null
+    http_version: v2
+    decode: [...]             # 响应解码流水线
+    extract: {...}             # 字段提取
+    checks: [...]              # 失败断言/提前结束
+    on_decode_error: error    # error / retry / invalid
+    save_response: false
+    max_body: 2000000
+```
+
+`body_type=auto` 时：dict/list 作为表单提交，字符串/字节作为原始内容。
+如果服务端要求 JSON，请显式写 `body_type: json` 并给 `body` 一个对象。
+
+## 3. 模板与表达式
+
+字符串里的 `${expression}` 会在运行时求值。**整串只有一个表达式**时保留原生类型（布尔、数字、列表、字典）；否则拼接成字符串。
+
+### 内置函数
+
+| 分类 | 函数 |
+| --- | --- |
+| 哈希 | `md5` `sha1` `sha256` `sha512` `hmac_sha1(key,msg)` `hmac_sha256` `hmac_sha512` |
+| 编码 | `base64_encode` / `b64e` `base64_decode` / `b64d` `hex_encode` `hex_decode` `urlencode` `urldecode` |
+| 对称加密 | `des_encrypt` `des_decrypt` `aes_encrypt` `aes_decrypt` `aes_gcm_decrypt` `xor_crypt` |
+| 非对称 | `rsa_decrypt` |
+| 其他 | `jwt_decode` `json_loads` `json_dumps` `json_get` `regex` `coalesce` `default` |
+| 文本 | `lower` `upper` `strip` `contains` `startswith` `endswith` `split` `join` `int_or` |
+| 列表 | `has_item(items,key,value)` |
+| 时间/随机 | `now_ms()` `now_ts()` `random_hex(n)` `random_int(a,b)` `uuid4()` |
+| 内置 | `len` `str` `int` `float` `bool` `any` `all` `min` `max` `sum` `sorted` `list` `dict` `set` `tuple` `range` `abs` `round` `enumerate` `zip` `isinstance` |
+
+示例：
+
+```yaml
+variables:
+  device_id: "${random_hex(16)}"
+  ua: "okhttp/3.12.13"
+  ts: "${now_ms()}"
+body: "account=${urlencode(username)}&passwd=${md5(password)}"
+```
+
+### 安全边界
+
+表达式使用 Python `eval`，但：
+
+- 没有 `__builtins__`、不能 `import`；
+- 禁止访问以 `_` 开头的名称/属性（`().__class__` 会被拒绝）；
+- 只能调用白名单函数和内置方法（如 `p.get('id')`、`str(x)`）。
+
+配置本身仍应视为可信文件；不要加载来源不明的配置。
+
+## 4. 解码流水线（decode）
+
+`decode` 是对象列表，按顺序执行，最终结果进入 `decoded` 上下文。
+
+```yaml
+decode:
+  - type: des
+    mode: decrypt
+    cipher: ecb
+    key: "google.c"
+    padding: pkcs5
+    input: hex
+    output: text
+  - type: json
+```
+
+### 通用字段
+
+| 字段 | 说明 |
+| --- | --- |
+| `type` | 步骤类型 |
+| `input` | `auto/hex/base64/raw/text`（加密类默认 auto） |
+| `output` | `text/hex/base64/raw`（解密默认 text，加密默认 hex） |
+| `save_as` | 把本步结果同时存入上下文，后续可 `${name}` 使用 |
+
+### 支持的类型
+
+| type | 关键参数 | 说明 |
+| --- | --- | --- |
+| `hex` / `hex_decode` | — | 十六进制 → bytes |
+| `hex_encode` | — | bytes → 十六进制 |
+| `base64` / `b64` | `urlsafe` | Base64 解码 |
+| `base64_encode` | `urlsafe` | Base64 编码 |
+| `url` / `url_decode` | — | URL 解码 |
+| `url_encode` | — | URL 编码 |
+| `json` | — | 解析 JSON（bytes/str 均可） |
+| `des` | `key` `mode` `cipher` `iv` `padding` `key_encoding` | DES；`cipher=ecb/cbc/cfb/ofb/ctr` |
+| `3des` / `des3` | 同上 | 3DES，key 24 字节 |
+| `aes` | `key` `mode` `cipher` `iv` `padding` | AES-CBC/CTR/CFB/OFB/ECB；key 16/24/32 |
+| `aes` + `cipher: gcm` | `nonce` `tag` `aad` | AES-GCM；解密必须提供 `tag` |
+| `rc4` | `key` | RC4 |
+| `xor` | `key` `key_hex` `offset` | 重复密钥 XOR |
+| `rsa` / `rsa_decrypt` | `key`(PEM) `padding`(pkcs1/oaep) `input`(base64/hex/raw) | RSA 解密 |
+| `rsa_encrypt` | 同上 | RSA 加密 |
+| `regex` | `pattern` `group` `default` | 正则提取 |
+| `replace` | `old` `new` | 字符串替换 |
+| `substr` | `start` `end` | 截取 |
+| `trim` | — | 去首尾空白 |
+| `gzip` / `zlib` | — | 解压 |
+| `jwt` | — | 解码 JWT payload |
+
+`mode` 也兼容直接写 `encrypt` / `decrypt`；加密类步骤默认解密。
+DES 的 key 按 App 习惯处理：超过 8 字节截断，不足补 `\0`；AES 要求合法长度。
+
+## 5. 提取（extract）
+
+值可以是：
+
+```yaml
+extract:
+  token: "result.token"                    # JSON 路径
+  token2: {path: "result.token", default: ""}
+  email: {regex: '"email"\\s*:\\s*"([^"]+)"', source: "${body}", group: 1}
+  computed: {expr: "int(result.code) + 1"}
+```
+
+路径支持：
+
+- `a.b.c`
+- `a.b[0].c`
+- `a["key.with.dots"]`
+- `$` 前缀（可选）
+
+缺失字段返回 `null`。提取结果会写入上下文，后续请求/规则可直接用 `${token}`、`${email}`。
+
+## 6. 失败断言（checks）
+
+```yaml
+checks:
+  - if: "code != 0 or not token"
+    result: invalid
+    label: 登录失败
+    reason: "code=${code} msg=${msg}"
+    stop: true
+    details:
+      raw_code: "${code}"
+```
+
+- `if` 为真时触发；没有 `if` 表示无条件（else）。
+- `result`：`invalid/error/retry/paid/free/valid`。
+- `stop` 默认 `true`；设为 `false` 会记录但继续后续请求（最终 classify 可覆盖）。
+- 触发后立即结束该 combo，不再发后续请求。
+
+## 7. 全局分类（classify）
+
+按顺序匹配，命中即返回；无 `if` 的规则相当于 `else`。
+
+```yaml
+classify:
+  - if: >-
+      any(isinstance(p, dict) and p.get('id') == 'pack' and p.get('val') == 'vip'
+          for p in (packs or []))
+    result: paid
+    label: 有效付费
+    reason: "套餐：${abstract}"
+    details:
+      plan: "${abstract}"
+      packs: "${packs}"
+  - result: free
+    label: 免费无效
+    reason: "没有有效付费套餐"
+```
+
+`result` 会写入 SQLite 的 `status`，`label` 写入展示名称。
+`hit_statuses` 里的状态会标记 `hit=1`，默认 `paid`。
+
+## 8. 上下文变量
+
+运行时表达式可访问：
+
+| 名称 | 说明 |
+| --- | --- |
+| `username` / `user` | 账号 |
+| `password` / `pass` | 密码 |
+| `combo` | Combo 对象 |
+| `run_id` | 本次运行 ID |
+| `run` | 共享变量字典 |
+| 共享变量 | `host`、`device_id` 等 |
+| 每 combo 变量 | `variables` |
+| `response` | 当前响应：`status_code` `headers` `text` `elapsed_ms` `url` |
+| `http_status` | 当前响应状态码 |
+| `body` | 当前响应原文 |
+| `content` | 当前响应 bytes |
+| `decoded` / `data` | 当前请求 decode 后的结果 |
+| `<request.id>` | 该请求 decode 后的结果 |
+| 提取字段 | `extract` 的结果 |
+
+## 9. 完整示例
+
+见：
+
+- [`configs/whitewhale_vpn.yaml`](../configs/whitewhale_vpn.yaml)（DES + 两段请求 + 套餐分类）
+- [`configs/example_json_api.yaml`](../configs/example_json_api.yaml)（简单 JSON API）
+
+## 10. 与 OpenBullet 的差异
+
+| 能力 | OpenBullet | OpenBulletPy |
+| --- | --- | --- |
+| 运行环境 | .NET / C# | Python 3.10+ |
+| HTTP | HttpClient | libcurl（curl_cffi），HTTP/2、TLS 指纹 |
+| 配置 | .loli（C# 对象树） | YAML/JSON（本项目的 DSL） |
+| 并发 | 多线程 | asyncio 协程 + 连接池 |
+| 代理 | HTTP/SOCKS | HTTP/HTTPS/SOCKS4/SOCKS5/SOCKS5H |
+| 结果 | SQLite/CSV | SQLite WAL + CSV/TXT |
+| 加解密 | 插件/脚本 | 内置 DES/AES/3DES/RSA/RC4/XOR/JWT 等 |
+| 界面 | WPF | PySide6（Windows/Linux/macOS） |
+
+本项目不直接解析 `.loli` 文件；如果需要从 OpenBullet 迁移，按「请求 → 提取 → 断言 → 分类」重写为 YAML 即可。

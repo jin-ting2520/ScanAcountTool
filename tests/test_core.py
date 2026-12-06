@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from obpy.core import crypto
+from obpy.core.models import Combo, Proxy
+from obpy.core.transforms import apply_chain
+
+
+def test_des_nist_vector():
+    key = bytes.fromhex("133457799BBCDFF1")
+    ciphertext = bytes.fromhex("85E813540F0AB405")
+    plain = crypto.des_crypt(ciphertext, key, mode="ecb", decrypt=True, padding="none")
+    assert plain.hex().upper() == "0123456789ABCDEF"
+
+
+def test_aes_cbc_roundtrip():
+    key = b"0123456789abcdef"
+    plain = "hello-白鲸".encode()
+    encrypted = crypto.aes_crypt(plain, key, mode="cbc", iv=b"0123456789abcdef", decrypt=False)
+    decrypted = crypto.aes_crypt(encrypted, key, mode="cbc", iv=b"0123456789abcdef", decrypt=True)
+    assert decrypted == plain
+
+
+def test_hashing():
+    assert crypto.hash_hex("Test123456", "md5") == hashlib.md5(b"Test123456").hexdigest()
+    assert crypto.hash_hex("Test123456", "md5") == "126cfbcd4d16ae6d25c9bfcae76d8ee4"
+
+
+def test_whale_decode_chain():
+    plain = '{"status":1,"result":{"_key":"abc"}}'
+    encrypted = crypto.des_crypt(plain, "google.c", mode="ecb", decrypt=False)
+    decoded, steps = apply_chain(encrypted.hex(), b"", [
+        {"type": "des", "mode": "decrypt", "key": "google.c", "input": "hex",
+         "output": "text", "padding": "pkcs5"},
+        {"type": "json"},
+    ], {})
+    assert decoded["status"] == 1
+    assert decoded["result"]["_key"] == "abc"
+    assert [step["type"] for step in steps] == ["des", "json"]
+
+
+def test_proxy_parse_formats():
+    cases = {
+        "http://1.2.3.4:8080": ("http", "1.2.3.4", 8080, "", ""),
+        "socks5://user:pass@5.6.7.8:1080": ("socks5", "5.6.7.8", 1080, "user", "pass"),
+        "9.9.9.9:3128": ("http", "9.9.9.9", 3128, "", ""),
+        "9.9.9.9:3128:user:pass": ("http", "9.9.9.9", 3128, "user", "pass"),
+        "user:pass@9.9.9.9:3128": ("http", "9.9.9.9", 3128, "user", "pass"),
+        "socks4://9.9.9.9:1080": ("socks4", "9.9.9.9", 1080, "", ""),
+        "socks5h://9.9.9.9:1080": ("socks5h", "9.9.9.9", 1080, "", ""),
+    }
+    for line, expected in cases.items():
+        proxy = Proxy.parse(line)
+        assert proxy is not None, line
+        assert (proxy.scheme, proxy.host, proxy.port, proxy.username, proxy.password) == expected
+
+
+def test_proxy_rejects_invalid():
+    assert Proxy.parse("") is None
+    assert Proxy.parse("not-a-proxy") is None
+    assert Proxy.parse("ftp://1.2.3.4:21") is None
+    assert Proxy.parse("1.2.3.4:99999") is None
+
+
+def test_combo_parse():
+    combo = Combo.parse_line("user@example.com:pa:ss:word", line_no=3)
+    assert combo is not None
+    assert combo.username == "user@example.com"
+    assert combo.password == "pa:ss:word"
+    assert Combo.parse_line("# comment") is None
+    assert Combo.parse_line("no-colon") is None

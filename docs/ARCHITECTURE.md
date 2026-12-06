@@ -1,0 +1,125 @@
+# 架构说明
+
+## 1. 总览
+
+```text
+┌───────────────────────────── GUI (PySide6) / CLI ─────────────────────────────┐
+│  RunPage / ConfigPage / ProxyPage / ComboPage / ResultsPage / SettingsPage     │
+│  RunnerThread(QThread)  →  asyncio event loop                                  │
+└──────────────────────────────────┬─────────────────────────────────────────────┘
+                                   │
+                        ┌──────────▼──────────┐
+                        │     CheckEngine      │
+                        │  queue + workers     │
+                        │  stats + rate limit  │
+                        └───────┬─────────────┘
+              ┌─────────────────┼──────────────────┐
+              │                 │                  │
+     ┌────────▼────────┐ ┌──────▼───────┐ ┌────────▼────────┐
+     │   ProxyPool      │ │ ConfigRunner │ │   ResultStore   │
+     │ 轮换/冷却/健康   │ │ 请求链/解码  │ │ SQLite WAL 线程 │
+     └────────┬────────┘ │ 提取/分类   │ └────────┬────────┘
+              │          └──────┬───────┘          │
+              │                 │                  │
+              ▼                 ▼                  ▼
+        Proxy entries      HttpClient         results / runs
+                           (curl_cffi)
+```
+
+## 2. 核心模块
+
+| 文件 | 职责 |
+| --- | --- |
+| `obpy/core/config.py` | YAML/JSON 加载、字段校验、SHA256 |
+| `obpy/core/template.py` | `${...}` 模板、受限表达式、内置函数 |
+| `obpy/core/crypto.py` | DES/3DES/AES/RSA/RC4/XOR/哈希原语 |
+| `obpy/core/transforms.py` | decode 流水线、hex/base64/JSON/正则 |
+| `obpy/core/extractor.py` | JSON 路径与正则提取 |
+| `obpy/core/http_client.py` | curl_cffi 异步会话、代理 URL、错误分类、代理检测 |
+| `obpy/core/runner.py` | 单个 combo 的请求链、断言、分类、脱敏 |
+| `obpy/core/proxies.py` | 代理解析、URL 拉取、轮换池、冷却 |
+| `obpy/core/engine.py` | 并发队列、限速、重试、统计、落库 |
+| `obpy/core/storage.py` | SQLite schema、后台批量写入、查询/导出 |
+| `obpy/ui/runner_thread.py` | asyncio 引擎放入 QThread，信号回 GUI |
+| `obpy/ui/pages/*` | 各页面 |
+
+## 3. 一次 combo 的生命周期
+
+```text
+worker 取 combo
+  → 选代理（若启用）
+  → 为该代理准备 HttpClient（复用/切换）
+  → 清空 cookie
+  → ConfigRunner:
+       对每个 request:
+         render URL/headers/body
+         rate limiter.wait()
+         client.request()
+         decode 链 (DES/AES/JSON/...)
+         extract (JSON path/regex)
+         checks (失败提前结束)
+  → classify (paid/free/invalid/...)
+  → ProxyPool.release(ok/fail + 延迟)
+  → stats + on_result + storage.submit
+```
+
+### 并发模型
+
+- 单 asyncio 事件循环，N 个 worker 协程；每个 worker 顺序执行自己的 combo。
+- 每个 worker 复用 `HttpClient`（libcurl session）以减少 TLS 握手；代理变化时才重建。
+- 账号请求之间不共享 cookie（每个 combo 前 `cookies.clear()`），避免串号。
+- `asyncio.Queue` 预填 combo + 每 worker 一个 `None` 哨兵；停止时 worker 检查事件后自然退出。
+- 限速器为全局令牌桶，精度到请求级；`rate_limit=0` 关闭。
+
+### 重试与代理
+
+- `ConfigRunner` 对单请求做 `defaults.retries` 次重试（网络层）。
+- 返回 `retry` 的结果由 `CheckEngine` 做 combo 级重试，重新 `ProxyPool.acquire()`，因此会换代理。
+- 代理失败：`release(ok=False)` → 冷却 `proxy_cooldown` 秒；连续失败达到阈值标记 dead。
+- **不静默直连**：启用代理但没有可用代理时，结果记为 `retry`/`error`，不会回退到直连。
+
+## 4. 代理隐蔽性设计
+
+1. `trust_env=False`：libcurl 不读取 `http_proxy` / `https_proxy` / `NO_PROXY`，避免环境变量导致绕过。
+2. 显式 `proxies={"http": ..., "https": ..., "all": ...}`。
+3. `socks5h://` 远端 DNS，避免本地 DNS 泄露。
+4. 失败冷却 + 轮换，不重复打一个坏代理。
+5. 可配置 `impersonate=chrome/firefox/...`，让 TLS/HTTP2 指纹更接近浏览器（注意：白鲸 App 用 OkHttp，配置默认不启用）。
+6. 代理健康检测只访问 `proxy_check_url`，不发送账号数据。
+7. 结果中的密码、`_key`、token 等在入库/展示前脱敏。
+
+## 5. 数据存储
+
+SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执行，GUI 查询使用独立连接，不阻塞事件循环。
+
+关键字段：
+
+- `status`：`paid/free/invalid/error/retry/valid`
+- `hit`：是否命中 `hit_statuses`
+- `details_json`：提取字段 + 请求元信息（敏感字段替换为 `***`）
+- `requests_json`：每个请求的 method/url/status/耗时/解码预览
+- `proxy`：脱敏后的代理地址
+- `created_at`：本地时区 ISO 时间
+
+唯一约束 `(run_id, username, password)` 防止同一批次重复写入。
+
+## 6. GUI 线程模型
+
+- GUI 主线程只做渲染和轻量查询。
+- `RunnerThread` 内创建 asyncio loop；引擎回调直接 `Signal.emit`，Qt 自动排队到 GUI 线程。
+- `stop/pause/resume` 由 GUI 调 `loop.call_soon_threadsafe(engine.request_*)`。
+- 关闭窗口时先停止并等待线程，再关闭 `ResultStore`。
+
+## 7. 性能取舍
+
+- **curl_cffi vs aiohttp/httpx**：选择 libcurl 是为了 SOCKS4 支持、连接池、HTTP/2、TLS 指纹；代价是 Windows 上建议 Selector 事件循环（已设置）。
+- **每 worker 一个会话**：兼顾连接复用与代理隔离；如果代理每 combo 都变，会重建会话，这是代理轮换的固有成本。
+- **结果写库异步化**：批量提交，避免 SQLite 锁等待拖慢网络协程。
+- **GUI 表格上限**：实时表 2000 行，完整数据在 SQLite 查询页。
+
+## 8. 限制与后续方向
+
+- 不解析 OpenBullet `.loli` 配置，需要手工迁移为 YAML。
+- 没有浏览器自动化/验证码识别；纯 HTTP 接口检测。
+- 付费/免费规则是配置级表达式，不是硬编码；不同站点可写不同 `classify`。
+- 可扩展：代理订阅自动刷新、Discord/Webhook 通知、多配置队列、PyInstaller 打包、指标 Prometheus。

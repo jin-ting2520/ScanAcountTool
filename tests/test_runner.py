@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import asyncio
+import tempfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+from obpy.core.config import config_from_dict
+from obpy.core.engine import CheckEngine, EngineSettings
+from obpy.core.http_client import HttpClient
+from obpy.core.models import Combo
+from obpy.core.runner import ConfigRunner
+from obpy.core.storage import ResultStore
+from tests.mock_server import MockWhaleServer
+
+
+@pytest.fixture()
+def whale_config():
+    raw = yaml.safe_load(Path("configs/whitewhale_vpn.yaml").read_text(encoding="utf-8"))
+    with MockWhaleServer() as server:
+        raw["shared_variables"]["host"] = server.url
+        yield config_from_dict(raw), server
+
+
+def _run(config, user: str, password: str):
+    async def main():
+        runner = ConfigRunner(config)
+        shared = runner.init_shared("test-run")
+        client = HttpClient(None)
+        try:
+            return await runner.run(Combo(user, password), client, None,
+                                    shared=shared, run_id="test-run")
+        finally:
+            await client.close()
+
+    return asyncio.run(main())
+
+
+def test_paid_account(whale_config):
+    config, _ = whale_config
+    result = _run(config, "paid@test", "paidpass")
+    assert result.status == "paid"
+    assert result.label == "有效付费"
+    assert result.hit is True
+    assert len(result.requests) == 2
+    assert result.details["extracted"]["abstract"] == "VIP会员 30 天"
+
+
+def test_free_account(whale_config):
+    config, _ = whale_config
+    result = _run(config, "free@test", "freepass")
+    assert result.status == "free"
+    assert result.label == "免费无效"
+    assert result.hit is False
+
+
+def test_invalid_account(whale_config):
+    config, _ = whale_config
+    result = _run(config, "bad@test", "wrong")
+    assert result.status == "invalid"
+    assert "账号或密码错误" in result.reason
+    assert len(result.requests) == 1
+
+
+def test_engine_concurrency_and_storage(whale_config):
+    config, _ = whale_config
+    combos = []
+    for index in range(45):
+        if index % 3 == 0:
+            combos.append(Combo(f"paid{index}@test", "paidpass", index))
+        elif index % 3 == 1:
+            combos.append(Combo(f"free{index}@test", "freepass", index))
+        else:
+            combos.append(Combo(f"bad{index}@test", "nope", index))
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = Path(tmp) / "results.db"
+        store = ResultStore(db_path)
+        try:
+            engine = CheckEngine(
+                config, combos, [], EngineSettings(concurrency=15, use_proxy=False, retries=0),
+                storage=store,
+                on_result=lambda item: None,
+                on_stats=lambda stats: None,
+                on_log=lambda message: None,
+            )
+            summary = asyncio.run(engine.run())
+            store.flush()
+            assert summary["done"] == 45
+            assert summary["paid"] == 15
+            assert summary["free"] == 15
+            assert summary["invalid"] == 15
+            assert store.count_results(status="paid") == 15
+            assert store.count_results(status="free") == 15
+            assert store.count_results(status="invalid") == 0  # 默认只保存有效登录
+            paid = store.query_results(status="paid", limit=1)[0]
+            assert paid["details"]["extracted"]["api_key"] == "***"
+        finally:
+            store.close()
+        assert db_path.exists()

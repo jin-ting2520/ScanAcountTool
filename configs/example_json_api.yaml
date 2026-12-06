@@ -1,0 +1,59 @@
+schema: obpy/v1
+name: 示例 JSON API
+description: >-
+  一个最小示例：POST JSON 到 httpbin.org/anything，读取回显字段并按用户名前缀分类。
+  该配置用于演示 DSL；httpbin 是公共测试服务，请勿发送真实敏感数据。
+author: OpenBulletPy
+version: "1.0"
+tags: [示例, JSON, httpbin]
+hit_statuses: [paid]
+default_result: invalid
+
+defaults:
+  timeout: 20
+  retries: 1
+  verify_tls: true
+
+variables:
+  ua: "OpenBulletPy/1.0 (interface-test)"
+
+requests:
+  - id: echo
+    method: POST
+    url: "https://httpbin.org/anything"
+    headers:
+      User-Agent: "${ua}"
+      Accept: "application/json"
+      Content-Type: "application/json"
+    body:
+      username: "${username}"
+      password: "${password}"
+      client: "OpenBulletPy"
+    body_type: json
+    decode:
+      - type: json
+    extract:
+      echoed_user: "json.username"
+      origin: "origin"
+      url: "url"
+    checks:
+      - if: "not echoed_user"
+        result: invalid
+        label: 请求失败
+        reason: "httpbin 没有回显 username（status=${response.status_code}）"
+        stop: true
+
+classify:
+  - if: "str(echoed_user).lower().startswith('vip')"
+    result: paid
+    label: 有效付费
+    reason: "演示：用户名以 vip 开头"
+    details:
+      echoed_user: "${echoed_user}"
+      origin: "${origin}"
+  - result: free
+    label: 免费无效
+    reason: "演示：没有命中 paid 规则"
+    details:
+      echoed_user: "${echoed_user}"
+      origin: "${origin}"

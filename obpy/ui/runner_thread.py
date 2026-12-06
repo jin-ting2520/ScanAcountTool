@@ -1,0 +1,154 @@
+"""把 asyncio 引擎/检测任务放进 QThread，避免阻塞界面。"""
+
+from __future__ import annotations
+
+import asyncio
+import traceback
+from typing import Any
+
+from PySide6.QtCore import QThread, Signal
+
+from ..core.config import Config
+from ..core.compat import install_asyncio_policy
+from ..core.engine import CheckEngine, EngineSettings
+from ..core.http_client import check_proxy
+from ..core.models import Combo, Proxy
+from ..core.proxies import fetch_text_async
+from ..core.storage import ResultStore
+
+
+class RunnerThread(QThread):
+    result_ready = Signal(dict)
+    stats_ready = Signal(dict)
+    log_ready = Signal(str)
+    run_finished = Signal(dict)
+    run_failed = Signal(str)
+    run_started = Signal(str)
+
+    def __init__(
+        self,
+        config: Config,
+        combos: list[Combo],
+        proxies: list[Proxy],
+        settings: EngineSettings,
+        storage: ResultStore,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.config = config
+        self.combos = combos
+        self.proxies = proxies
+        self.settings = settings
+        self.storage = storage
+        self.engine: CheckEngine | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._pending_stop = False
+
+    def run(self) -> None:  # noqa: D401
+        install_asyncio_policy()
+        try:
+            self._loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self._loop)
+            self.engine = CheckEngine(
+                self.config,
+                self.combos,
+                self.proxies,
+                self.settings,
+                storage=self.storage,
+                on_result=self.result_ready.emit,
+                on_stats=self.stats_ready.emit,
+                on_log=self.log_ready.emit,
+                on_done=lambda summary: None,
+            )
+            self.run_started.emit(self.engine.run_id)
+            summary = self._loop.run_until_complete(self.engine.run())
+            try:
+                self.storage.flush(timeout=10.0)
+            except Exception:  # noqa: BLE001
+                pass
+            self.run_finished.emit(summary)
+        except Exception as exc:  # noqa: BLE001
+            self.run_failed.emit(f"{exc}\n\n{traceback.format_exc(limit=8)}")
+        finally:
+            if self._loop is not None:
+                try:
+                    self._loop.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._loop = None
+
+    def stop(self) -> None:
+        if self.engine is not None and self._loop is not None:
+            self._loop.call_soon_threadsafe(self.engine.request_stop, "manual")
+        else:
+            self._pending_stop = True
+
+    def pause(self) -> None:
+        if self.engine is not None and self._loop is not None:
+            self._loop.call_soon_threadsafe(self.engine.request_pause)
+
+    def resume(self) -> None:
+        if self.engine is not None and self._loop is not None:
+            self._loop.call_soon_threadsafe(self.engine.request_resume)
+
+
+class FetchTextThread(QThread):
+    fetched = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, url: str, parent=None):
+        super().__init__(parent)
+        self.url = url
+
+    def run(self) -> None:
+        try:
+            text = asyncio.run(fetch_text_async(self.url))
+            self.fetched.emit(text)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+
+
+class ProxyCheckThread(QThread):
+    checked = Signal(object, dict)  # (Proxy, result)
+    check_finished = Signal(int, int)
+    check_failed = Signal(str)
+
+    def __init__(self, proxies: list[Proxy], check_url: str, timeout: float = 15.0,
+                 concurrency: int = 20, parent=None):
+        super().__init__(parent)
+        self.proxies = list(proxies)
+        self.check_url = check_url
+        self.timeout = timeout
+        self.concurrency = max(1, int(concurrency))
+        self._cancel = False
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        async def main() -> None:
+            semaphore = asyncio.Semaphore(self.concurrency)
+            ok_count = 0
+
+            async def one(proxy: Proxy) -> None:
+                nonlocal ok_count
+                if self._cancel:
+                    return
+                async with semaphore:
+                    if self._cancel:
+                        return
+                    result = await check_proxy(proxy, self.check_url, self.timeout)
+                    if result.get("ok"):
+                        ok_count += 1
+                    self.checked.emit(proxy, result)
+
+            try:
+                await asyncio.gather(*(one(proxy) for proxy in self.proxies))
+                self.check_finished.emit(ok_count, len(self.proxies))
+            except Exception as exc:  # noqa: BLE001
+                self.check_failed.emit(str(exc))
+
+        try:
+            asyncio.run(main())
+        except Exception as exc:  # noqa: BLE001
+            self.check_failed.emit(str(exc))

@@ -1,0 +1,8 @@
+# 示例账号文件（全部为虚构测试账号，不连接任何真实服务）
+# 格式：user:pass 或 email:password；按第一个冒号分割，密码可包含冒号。
+paid001@example.test:DemoPaidPass1
+paid002@example.test:DemoPaidPass2
+free001@example.test:DemoFreePass1
+free002@example.test:DemoFreePass2
+invalid001@example.test:wrong-password
+user.with.dots@example.test:pa:ss:word

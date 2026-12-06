@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.Python
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 应用数据（可能含账号密码/代理/结果）
+data/
+.tmp/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+exports/
+logs/
+
+# 个人配置/敏感数据
+configs/local_*.yaml
+configs/local_*.yml
+combos/*.txt
+!combos/sample.txt
+proxies/*.txt
+!proxies/sample.txt
+*.session
+*.token
+.env
+
+# 编辑器/系统
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
