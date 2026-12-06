@@ -3,6 +3,8 @@
 > 受 [OpenBullet](https://github.com/openbullet/openbullet) 启发的 **Python 异步接口测试 / 账号检测工具**。
 > 桌面端使用 PySide6，HTTP 引擎使用 libcurl（curl_cffi），结果落盘 SQLite。
 
+**仓库**：<https://github.com/jin-ting2520/ScanAcountTool>
+
 ![运行控制台](docs/screenshot.png)
 
 ## 这个项目做了什么
