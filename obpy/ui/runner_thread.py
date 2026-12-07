@@ -11,9 +11,10 @@ from PySide6.QtCore import QThread, Signal
 from ..core.config import Config
 from ..core.compat import install_asyncio_policy
 from ..core.engine import CheckEngine, EngineSettings
-from ..core.http_client import check_proxy
+from ..core.http_client import HttpClient, check_proxy
 from ..core.models import Combo, Proxy
 from ..core.proxies import fetch_text_async, parse_proxy_lines
+from ..core.runner import ConfigRunner
 from ..core.storage import ResultStore
 
 
@@ -118,6 +119,41 @@ class FetchTextThread(QThread):
             self.fetched.emit(text)
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))
+
+
+class ConfigDebugThread(QThread):
+    """在后台执行一个 combo，调试可视化配置，不写入结果库。"""
+
+    debug_finished = Signal(object)
+    debug_failed = Signal(str)
+
+    def __init__(self, config: Config, combo: Combo,
+                 shared_extra: dict[str, Any] | None = None, parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.combo = combo
+        self.shared_extra = dict(shared_extra or {})
+
+    async def _run(self) -> Any:
+        client = HttpClient(None)
+        await client.start()
+        try:
+            runner = ConfigRunner(self.config)
+            shared = runner.init_shared()
+            shared.update(self.shared_extra)
+            return await runner.run(self.combo, client, shared=shared)
+        finally:
+            await client.close()
+
+    def run(self) -> None:
+        install_asyncio_policy()
+        try:
+            result = asyncio.run(self._run())
+            self.debug_finished.emit(result)
+        except Exception as exc:  # noqa: BLE001
+            import traceback
+
+            self.debug_failed.emit(f"{exc}\n\n{traceback.format_exc(limit=8)}")
 
 
 class RemoteSourcesThread(QThread):

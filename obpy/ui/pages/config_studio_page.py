@@ -48,6 +48,7 @@ from ...core.config import (
 )
 from ...core.util import safe_filename
 from ...paths import CONFIG_DIR
+from ..config_debug_dialog import ConfigDebugDialog
 from ..config_dialogs import RuleDialog
 from ..highlighters import TemplateHighlighter
 from ..methods_picker import MethodPickerDialog
@@ -130,13 +131,15 @@ class ConfigStudioPage(QWidget):
         self.cancel_btn.clicked.connect(self.cancel_edit)
         self.validate_btn = _ghost("校验")
         self.validate_btn.clicked.connect(self.validate)
+        self.debug_btn = _ghost("调试")
+        self.debug_btn.clicked.connect(self.debug_config)
         self.use_btn = _ghost("使用此配置")
         self.use_btn.clicked.connect(self._use_config)
         self.delete_btn = QPushButton("删除")
         self.delete_btn.setObjectName("DangerButton")
         self.delete_btn.clicked.connect(self.delete_config)
         for button in (self.import_btn, self.save_btn, self.save_as_btn, self.cancel_btn,
-                       self.validate_btn, self.use_btn, self.delete_btn):
+                       self.validate_btn, self.debug_btn, self.use_btn, self.delete_btn):
             header.addWidget(button)
         header.addWidget(self.new_btn)
         root.addLayout(header)
@@ -302,6 +305,13 @@ class ConfigStudioPage(QWidget):
         vars_layout.addLayout(vars_buttons)
         vars_row.addWidget(vars_group, 1)
         vars_card.add_layout(vars_row)
+        vars_hint = QLabel(
+            "固定字段：username / password 来自 combo，user / pass 是它们的别名；"
+            "variables 每个账号计算一次，shared_variables 每批次计算一次。"
+        )
+        vars_hint.setObjectName("Tiny")
+        vars_hint.setWordWrap(True)
+        vars_card.add(vars_hint)
         layout.addWidget(vars_card)
 
         # 请求编辑（请求列表固定在左侧，避免长表单滚动后找不到切换入口）
@@ -744,6 +754,22 @@ class ConfigStudioPage(QWidget):
             return
         QMessageBox.information(self, "源码校验通过", config.to_summary())
 
+    def debug_config(self) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "没有配置", "请先选择或新建一个配置。")
+            return
+        if not self._prepare_save():
+            return
+        try:
+            config = config_from_dict(
+                copy.deepcopy(self.working), source_path=str(self.doc.path)
+            )
+        except (ConfigError, ValueError) as exc:
+            QMessageBox.critical(self, "调试前校验失败", str(exc))
+            return
+        dialog = ConfigDebugDialog(config, self)
+        dialog.exec()
+
     def _use_config(self) -> None:
         if self.doc is not None:
             self.use_config.emit(str(self.doc.path))
@@ -1134,7 +1160,7 @@ class ConfigStudioPage(QWidget):
     def _update_status(self) -> None:
         has_doc = self.doc is not None
         for button in (self.save_btn, self.save_as_btn, self.cancel_btn,
-                       self.validate_btn, self.use_btn, self.delete_btn):
+                       self.validate_btn, self.debug_btn, self.use_btn, self.delete_btn):
             button.setEnabled(has_doc)
         if not has_doc:
             self.status_label.setText("选择左侧配置开始编辑")

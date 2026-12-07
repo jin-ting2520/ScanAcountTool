@@ -167,6 +167,8 @@ decode:
 | `base64_encode` | `urlsafe` | Base64 编码 |
 | `url` / `url_decode` | — | URL 解码 |
 | `url_encode` | — | URL 编码 |
+| `unicode_encode` / `unicode_escape_encode` | — | 文本 → `\uXXXX` Unicode 转义 |
+| `unicode_decode` / `unicode_escape_decode` | — | `\uXXXX` → 文本 |
 | `json` | — | 解析 JSON（bytes/str 均可） |
 | `des` | `key` `mode` `cipher` `iv` `padding` `key_encoding` | DES；`cipher=ecb/cbc/cfb/ofb/ctr` |
 | `3des` / `des3` | 同上 | 3DES，key 24 字节 |
@@ -270,8 +272,8 @@ classify:
 
 | 名称 | 说明 |
 | --- | --- |
-| `username` / `user` | 账号 |
-| `password` / `pass` | 密码 |
+| `username` / `user` | 账号，来自 combo |
+| `password` / `pass` | 密码，来自 combo |
 | `combo` | Combo 对象 |
 | `run_id` | 本次运行 ID |
 | `run` | 共享变量字典 |

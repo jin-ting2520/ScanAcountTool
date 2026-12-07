@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 import json
 import re
 from typing import Any
@@ -137,6 +138,10 @@ def apply_one(data: Any, spec: dict[str, Any], context: dict[str, Any]) -> Any:
         return unquote(_as_text(data))
     if kind in ("url_encode", "urlencode"):
         return quote(_as_text(data), safe="")
+    if kind in ("unicode_encode", "unicode_escape_encode"):
+        return _as_text(data).encode("unicode_escape").decode("ascii")
+    if kind in ("unicode_decode", "unicode_escape_decode"):
+        return codecs.decode(_as_text(data), "unicode_escape")
     if kind in ("json", "json_parse", "parse_json"):
         text = _as_text(data).strip().lstrip("\ufeff")
         if not text:

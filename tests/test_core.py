@@ -66,6 +66,13 @@ def test_proxy_rejects_invalid():
     assert Proxy.parse("1.2.3.4:99999") is None
 
 
+def test_unicode_decode_pipeline():
+    encoded, _ = apply_chain("你好", b"", [{"type": "unicode_encode"}], {})
+    assert encoded == "\\u4f60\\u597d"
+    decoded, _ = apply_chain(encoded, b"", [{"type": "unicode_decode"}], {})
+    assert decoded == "你好"
+
+
 def test_proxy_json_api_formats():
     samples = [
         '{"proxy": "socks5://1.2.3.4:1080"}',

@@ -121,6 +121,13 @@ class RequestEditor(QWidget):
         grid.addWidget(self.body_edit, 3, 1, 1, 3)
         grid.addWidget(self.body_error, 4, 1, 1, 3)
         root.addWidget(basic)
+        combo_hint = QLabel(
+            "固定变量：username / password 来自当前 combo，user / pass 是别名；"
+            "解码后的响应可用 decoded / data，HTTP 状态可用 http_status。"
+        )
+        combo_hint.setObjectName("Tiny")
+        combo_hint.setWordWrap(True)
+        root.addWidget(combo_hint)
 
         advanced = QGroupBox("请求选项")
         agrid = QGridLayout(advanced)

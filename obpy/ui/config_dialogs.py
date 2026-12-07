@@ -36,6 +36,8 @@ DECODE_TYPES = [
     ("Base64 编码", "base64_encode"),
     ("URL 解码", "url"),
     ("URL 编码", "url_encode"),
+    ("Unicode 转义编码", "unicode_encode"),
+    ("Unicode 转义解码", "unicode_decode"),
     ("JSON 解析", "json"),
     ("DES 加/解密", "des"),
     ("3DES 加/解密", "3des"),

@@ -47,6 +47,7 @@
 | `obpy/ui/methods_picker.py` | 从配置编辑器打开的方法选择器，插入片段 |
 | `obpy/ui/custom_method_dialog.py` | 自定义方法脚本编辑与测试，新增时预填完整示例 |
 | `obpy/ui/highlighters.py` | `${...}` / `{name}` 变量引用高亮 |
+| `obpy/ui/config_debug_dialog.py` | 用一组 combo 真实执行配置的调试窗口 |
 | `obpy/ui/pages/methods_page.py` | 顶部导航的常用方法页面 |
 | `obpy/ui/module_picker.py` | 新增模块选择（请求/解析/断言/常见方法） |
 | `obpy/ui/pages/run_page.py` | 多配置任务列表、任务级设置、实时统计/结果/日志 |
@@ -163,6 +164,7 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 
 - 请求列表的「＋ 新增模块」弹出请求 / 解析 / 断言 / 常见方法四类模块；
 - 「常见方法」打开 `MethodPickerDialog`，将片段插入最近编辑的输入框；管理页在顶部导航；
+- 「调试」打开 `ConfigDebugDialog`，用临时 `Combo` 执行 `ConfigRunner.run`，展示状态/提取/请求/解码预览，不写结果库；
 - 「解析」再细分解码步骤与字段提取；
 - 「取消编辑」丢弃未保存修改并从磁盘重新加载。
 
@@ -180,6 +182,8 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - 自定义方法支持 `import` 标准库/已安装模块；脚本可访问网络/文件系统，不是安全沙箱；
 - 配置源码、请求 URL/Body、断言原因/详情使用 `TemplateHighlighter` 高亮 `${...}` 与 `{name}`；
 - `${...}` 支持表达式；`{name}` 仅做简单变量替换。
+- `username` / `password` 固定来自 combo，`user` / `pass` 是别名；可视化变量区会提示。
+- Decode 类型是固定白名单；新增 Unicode 转义编码/解码。
 
 ## 11. 打包
 
