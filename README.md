@@ -156,10 +156,6 @@ python -m obpy version
 
 ![任务详情](docs/run_detail.png)
 
-任务详情中的代理方式下拉框跟随暗色主题，所有选项均可见：
-
-![代理选择样式](docs/proxy_popup.png)
-
 ### 配置列表
 
 ![配置列表](docs/studio.png)
