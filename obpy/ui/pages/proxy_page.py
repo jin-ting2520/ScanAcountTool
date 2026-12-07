@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -45,7 +44,6 @@ class ProxyPage(QWidget):
         self.state = state
         self.check_thread: ProxyCheckThread | None = None
         self._fetch_thread: FetchTextThread | None = None
-        self._fallback_fetch: FetchTextThread | None = None
         self._remote_thread: RemoteSourcesThread | None = None
         self._remote_loading = False
         self._build_ui()
@@ -107,32 +105,12 @@ class ProxyPage(QWidget):
         top.addWidget(self.export_btn)
         top.addWidget(self.clear_btn)
         info_card.add_layout(top)
-        self.check_hint = QLabel("检测会通过每个代理访问代理检测 URL，用于确认出口 IP；不会发送账号数据。")
+        self.check_hint = QLabel("导入/获取代理不会自动检测，直接加入代理池使用；只有点击「检测全部」才会发起代理检测。")
         self.check_hint.setObjectName("Tiny")
         info_card.add(self.check_hint)
         root.addWidget(info_card)
 
-        fallback_card = Card("兜底代理 URL", "运行控制台任务未单独配置代理 URL 时使用；运行时直接请求该地址获取代理")
-        fallback_row = QHBoxLayout()
-        self.default_url_edit = QLineEdit()
-        self.default_url_edit.setPlaceholderText("例如 http://127.0.0.1:5010/get/ 或代理 API 地址")
-        fallback_row.addWidget(self.default_url_edit, 1)
-        save_default_btn = QPushButton("保存默认 URL")
-        save_default_btn.setObjectName("PrimaryButton")
-        save_default_btn.clicked.connect(self._save_default_url)
-        test_default_btn = QPushButton("测试请求")
-        test_default_btn.setObjectName("GhostButton")
-        test_default_btn.clicked.connect(self._test_default_url)
-        fallback_row.addWidget(save_default_btn)
-        fallback_row.addWidget(test_default_btn)
-        fallback_card.add_layout(fallback_row)
-        self.default_url_status = QLabel("未设置；运行控制台选择「默认代理 URL」时会提示配置。")
-        self.default_url_status.setObjectName("Tiny")
-        self.default_url_status.setWordWrap(True)
-        fallback_card.add(self.default_url_status)
-        root.addWidget(fallback_card)
-
-        remote_card = Card("远程代理源", "可添加多条；同一协议可重复；勾选启用的源会按每行协议测试并导入代理池")
+        remote_card = Card("远程代理源", "可添加多条；同一协议可重复；获取后直接加入代理池，不会自动检测")
         remote_toolbar = QHBoxLayout()
         self.add_remote_btn = QPushButton("＋ 添加远程源")
         self.add_remote_btn.setObjectName("PrimaryButton")
@@ -143,7 +121,7 @@ class ProxyPage(QWidget):
         self.clear_remote_btn = QPushButton("清空远程源")
         self.clear_remote_btn.setObjectName("DangerButton")
         self.clear_remote_btn.clicked.connect(self._clear_remote_sources)
-        self.test_remote_btn = QPushButton("测试并导入")
+        self.test_remote_btn = QPushButton("获取并导入")
         self.test_remote_btn.setObjectName("GhostButton")
         self.test_remote_btn.clicked.connect(self._test_remote_sources)
         remote_toolbar.addWidget(self.add_remote_btn)
@@ -212,46 +190,6 @@ class ProxyPage(QWidget):
         self.model.set_proxies(self.state.proxies)
         self.count_label.setText(str(len(self.state.proxies)))
         self._update_status_label()
-        if hasattr(self, "default_url_edit"):
-            self.default_url_edit.setText(self.state.settings.default_proxy_url)
-            if self.state.settings.default_proxy_url:
-                self.default_url_status.setText("运行控制台任务选择「默认代理 URL」时，将直接请求此地址，并按任务协议解析。")
-            else:
-                self.default_url_status.setText("未设置；运行控制台选择「默认代理 URL」时会提示配置。")
-
-    def _save_default_url(self) -> None:
-        url = self.default_url_edit.text().strip()
-        self.state.settings.default_proxy_url = url
-        try:
-            self.state.settings.save()
-        except OSError as exc:
-            QMessageBox.critical(self, "保存失败", str(exc))
-            return
-        self.default_url_status.setText(
-            f"已保存兜底代理 URL：{url}" if url else "已清空兜底代理 URL。"
-        )
-
-    def _test_default_url(self) -> None:
-        url = self.default_url_edit.text().strip()
-        if not url:
-            QMessageBox.information(self, "缺少 URL", "请先填写兜底代理 URL。")
-            return
-        self.default_url_status.setText("正在请求代理 URL…")
-        thread = FetchTextThread(url, self)
-        thread.fetched.connect(self._default_url_fetched)
-        thread.failed.connect(lambda message: self.default_url_status.setText(f"请求失败：{message}"))
-        thread.finished.connect(thread.deleteLater)
-        self._fallback_fetch = thread
-        thread.start()
-
-    def _default_url_fetched(self, text: str) -> None:
-        result = parse_proxy_lines(text)
-        preview = ", ".join(proxy.masked for proxy in result.proxies[:3])
-        self.default_url_status.setText(
-            f"请求成功：解析到 {len(result.proxies)} 个代理"
-            + (f"（{preview}…）" if preview else "（响应格式可能不兼容）")
-            + f"；无法解析 {len(result.errors)} 项。"
-        )
 
     # ------------------------------------------------------------------ 远程代理源
 
@@ -404,7 +342,7 @@ class ProxyPage(QWidget):
             status = self.remote_table.item(row, 3)
             if status is not None:
                 status.setText("等待…")
-        self.remote_status.setText(f"正在测试 {len(sources)} 个远程源…")
+        self.remote_status.setText(f"正在获取 {len(sources)} 个远程源…")
         self.remote_table.setEnabled(False)
         for button in (self.add_remote_btn, self.remove_remote_btn,
                        self.clear_remote_btn, self.test_remote_btn):
