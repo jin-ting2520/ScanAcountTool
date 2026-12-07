@@ -1376,12 +1376,21 @@ class RunPage(QWidget):
         self.detail_status.setText(task.error or task.status)
         proxy_stats = stats.get("proxy_stats") or {}
         if proxy_stats:
-            self.proxy_state_label.setText(
+            state = (
                 f"本任务代理池：可用 {proxy_stats.get('alive', 0)} · "
                 f"冷却 {proxy_stats.get('cooling', 0)} · "
                 f"已淘汰 {proxy_stats.get('dead', 0)} · "
                 f"使用中 {proxy_stats.get('in_use', 0)} / 总 {proxy_stats.get('total', 0)}"
             )
+            fetched_at = int(proxy_stats.get("last_fetch_at") or 0)
+            if fetched_at:
+                state += (
+                    f" · 最近刷新 {time.strftime('%H:%M:%S', time.localtime(fetched_at))}"
+                    f" +{proxy_stats.get('last_fetch_added', 0)}"
+                )
+            if proxy_stats.get("last_fetch_error"):
+                state += f" · 源错误：{str(proxy_stats['last_fetch_error'])[:60]}"
+            self.proxy_state_label.setText(state)
         elif task.settings.use_proxy:
             self.proxy_state_label.setText("本任务代理池：等待获取代理…")
         else:

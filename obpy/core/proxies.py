@@ -231,6 +231,9 @@ class ProxyPool:
         self.fetch_each = fetch_each
         self.fetch_interval = max(0.0, float(fetch_interval))
         self.last_fetch_error = ""
+        self.last_fetch_added = 0
+        self.last_fetch_at = 0.0
+        self._last_exhausted_reset = 0.0
         self._last_fetch = 0.0
         self._fetch_lock = asyncio.Lock()
         self._index = 0
@@ -244,7 +247,7 @@ class ProxyPool:
     def alive_count(self) -> int:
         return sum(1 for entry in self.entries if entry.available)
 
-    def stats(self) -> dict[str, int]:
+    def stats(self) -> dict[str, Any]:
         now = time.time()
         return {
             "total": len(self.entries),
@@ -252,6 +255,9 @@ class ProxyPool:
             "cooling": sum(1 for e in self.entries if not e.dead and e.cooldown_until > now),
             "dead": sum(1 for e in self.entries if e.dead),
             "in_use": sum(e.in_use for e in self.entries),
+            "last_fetch_added": self.last_fetch_added,
+            "last_fetch_at": int(self.last_fetch_at),
+            "last_fetch_error": self.last_fetch_error,
         }
 
     def snapshot(self) -> list[dict[str, Any]]:
@@ -320,11 +326,22 @@ class ProxyPool:
             self._last_fetch = time.time()
             try:
                 proxies = await self.fetcher()
-                if proxies:
-                    self.add_proxies(proxies)
+                self.last_fetch_at = time.time()
                 self.last_fetch_error = ""
+                if proxies:
+                    all_dead = bool(self.entries) and all(e.dead for e in self.entries)
+                    # 池子彻底耗尽时，源往往还会返回同一批代理。若只是 add_proxies，
+                    # 已知 key 会被跳过，界面就会长期停在“可用 0”。
+                    if all_dead and time.time() - self._last_exhausted_reset >= 30:
+                        self.entries = []
+                        self._last_exhausted_reset = time.time()
+                    self.last_fetch_added = self.add_proxies(proxies)
+                else:
+                    self.last_fetch_added = 0
             except Exception as exc:  # noqa: BLE001
+                self.last_fetch_at = time.time()
                 self.last_fetch_error = str(exc)[:300]
+                self.last_fetch_added = 0
 
     async def release(
         self,
