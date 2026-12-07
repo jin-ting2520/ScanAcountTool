@@ -177,7 +177,7 @@ class MainWindow(QMainWindow):
             self.top_status.setText(f"v{__version__}")
         self.statusBar().showMessage(
             f"配置 {len(self.state.configs)} 个 · 代理 {len(self.state.proxies)} 个 · "
-            f"账号 {len(self.state.combos)} 个 · 结果库 {self.state.storage.db_path}"
+            f"结果库 {self.state.storage.db_path}"
         )
 
     def _restore_geometry(self) -> None:

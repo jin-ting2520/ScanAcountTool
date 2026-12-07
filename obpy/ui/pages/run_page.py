@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 from ...core.combos import load_combos
 from ...core.config import ConfigError, load_config
 from ...core.engine import EngineSettings
-from ...core.models import Proxy
+from ...core.models import Combo, Proxy
 from ...core.proxies import load_proxies
 from ...paths import CONFIG_DIR, DATA_DIR
 from ...settings import AppSettings
@@ -86,6 +86,10 @@ class RunTask:
         default_factory=lambda: {"http": "", "socks4": "", "socks5": ""}
     )
     proxies: list[Proxy] = field(default_factory=list)
+    combo_path: str = ""
+    combos: list[Combo] = field(default_factory=list)
+    combo_stats: dict[str, Any] = field(default_factory=dict)
+    combo_count: int = 0
     status: str = "待运行"
     stats: dict[str, Any] = field(default_factory=dict)
     results: list[dict[str, Any]] = field(default_factory=list)
@@ -93,7 +97,6 @@ class RunTask:
     runner: RunnerThread | None = None
     run_id: str = ""
     error: str = ""
-    combo_count: int = 0
 
     def __post_init__(self) -> None:
         for key in ("http", "socks4", "socks5"):
@@ -269,9 +272,7 @@ class RunPage(QWidget):
         self.current_task: RunTask | None = None
         self._detail_loading = False
         self._build_ui()
-        self.state.combos_changed.connect(self._on_combos_changed)
         self.state.configs_changed.connect(self._on_configs_changed)
-        self._restore_settings()
         self._update_task_count()
         self._clear_detail()
 
@@ -304,22 +305,6 @@ class RunPage(QWidget):
         self.run_badge = Badge("就绪", "muted")
         header.addWidget(self.run_badge)
         root.addLayout(header)
-
-        combo_card = Card("账号数据源", "同一批 combo 会应用到所有任务")
-        combo_row = QHBoxLayout()
-        self.combo_line = QLineEdit()
-        self.combo_line.setPlaceholderText("选择 user:pass 文件；所有任务共用")
-        self.combo_line.editingFinished.connect(self._combo_path_edited)
-        combo_row.addWidget(self.combo_line, 1)
-        browse_btn = QPushButton("浏览")
-        browse_btn.setObjectName("GhostButton")
-        browse_btn.clicked.connect(self._browse_combos)
-        combo_row.addWidget(browse_btn)
-        self.combo_count = QLabel("未加载账号")
-        self.combo_count.setObjectName("Tiny")
-        combo_row.addWidget(self.combo_count)
-        combo_card.add_layout(combo_row)
-        root.addWidget(combo_card)
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
@@ -413,6 +398,31 @@ class RunPage(QWidget):
         self.task_path_label.setWordWrap(True)
         settings_layout.addWidget(self.task_name_label)
         settings_layout.addWidget(self.task_path_label)
+
+        combo_group = QGroupBox("账号数据源（当前任务独立）")
+        combo_layout = QGridLayout(combo_group)
+        combo_layout.setHorizontalSpacing(6)
+        combo_layout.setVerticalSpacing(7)
+        self.combo_path_edit = QLineEdit()
+        self.combo_path_edit.setPlaceholderText("当前任务独立 combo 文件，不与其他任务共享")
+        self.combo_path_edit.textChanged.connect(self._on_task_combo_path_changed)
+        self.combo_browse_btn = QPushButton("浏览…")
+        self.combo_browse_btn.setObjectName("GhostButton")
+        self.combo_browse_btn.clicked.connect(self._browse_task_combos)
+        self.combo_load_btn = QPushButton("加载")
+        self.combo_load_btn.setObjectName("GhostButton")
+        self.combo_load_btn.clicked.connect(self._load_current_task_combos)
+        combo_layout.addWidget(self.combo_path_edit, 0, 0, 1, 2)
+        combo_layout.addWidget(self.combo_browse_btn, 0, 2)
+        self.combo_count_label = QLabel("未加载账号")
+        self.combo_count_label.setObjectName("Tiny")
+        combo_layout.addWidget(self.combo_count_label, 1, 0)
+        combo_layout.addWidget(self.combo_load_btn, 1, 2)
+        combo_hint = QLabel("每个运行配置单独选择 combo 文件；开始运行前会校验当前任务的数据源。")
+        combo_hint.setObjectName("Tiny")
+        combo_hint.setWordWrap(True)
+        combo_layout.addWidget(combo_hint, 2, 0, 1, 3)
+        settings_layout.addWidget(combo_group)
 
         proxy_group = QGroupBox("代理")
         proxy_layout = QGridLayout(proxy_group)
@@ -606,68 +616,84 @@ class RunPage(QWidget):
         self.save_invalid_check.toggled.connect(self._on_detail_changed)
         self.stop_on_hit_check.toggled.connect(self._on_detail_changed)
 
-    # ------------------------------------------------------------------ 账号 / 设置恢复
+    # ------------------------------------------------------------------ 账号数据源（每任务独立）
 
-    def _restore_settings(self) -> None:
-        if self.settings.last_combo and Path(self.settings.last_combo).exists():
-            self.combo_line.setText(self.settings.last_combo)
-        self._update_combo_label()
-
-    def _update_combo_label(self) -> None:
-        if self.state.combos:
-            self.combo_count.setText(f"{len(self.state.combos)} 个账号")
-        else:
-            self.combo_count.setText("未加载账号")
-
-    def _browse_combos(self) -> None:
+    def _browse_task_combos(self) -> None:
+        task = self.current_task
+        if task is None:
+            return
         path, _ = QFileDialog.getOpenFileName(self, "选择账号文件", str(DATA_DIR),
                                               "文本 (*.txt *.lst *.csv);;所有文件 (*)")
         if path:
-            self._load_combos(path)
+            self._load_task_combos(task, path)
 
-    def _combo_path_edited(self) -> None:
-        path = self.combo_line.text().strip()
-        if path and Path(path).exists() and not self.state.combos:
-            self._load_combos(path)
+    def _load_current_task_combos(self) -> None:
+        task = self.current_task
+        if task is None:
+            return
+        path = self.combo_path_edit.text().strip()
+        if not path:
+            QMessageBox.information(self, "缺少账号文件", "请先选择当前任务的 combo 文件。")
+            return
+        self._load_task_combos(task, path)
 
-    def _load_combos(self, path: str) -> None:
+    def _on_task_combo_path_changed(self, text: str) -> None:
+        if self._detail_loading or self.current_task is None:
+            return
+        task = self.current_task
+        text = text.strip()
+        if text != task.combo_path:
+            task.combo_path = text
+            task.combos = []
+            task.combo_stats = {}
+            task.combo_count = 0
+            self.combo_count_label.setText("未加载账号，点击「加载」")
+        self.task_model.update_task(task)
+
+    def _load_task_combos(self, task: RunTask, path: str, notify: bool = True) -> bool:
         try:
             result = load_combos(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "读取账号失败", str(exc))
-            return
-        self.state.set_combos(result, source=path)
-        self.combo_line.setText(path)
+            if notify:
+                QMessageBox.critical(self, "读取账号失败", str(exc))
+            return False
+        if not result.combos:
+            if notify:
+                QMessageBox.warning(self, "没有有效账号", f"{path} 中没有可用账号。")
+            return False
+        task.combo_path = path
+        task.combos = result.combos
+        task.combo_stats = {
+            "total": result.total_lines,
+            "duplicates": result.duplicates,
+            "invalid": result.invalid,
+        }
+        task.combo_count = result.count
         self.settings.last_combo = path
-        self.combo_count.setText(
-            f"{result.count} 个账号 · 重复 {result.duplicates} · 非法 {result.invalid}"
-        )
-        self._on_combos_changed()
-
-    def _ensure_combos(self) -> bool:
-        if self.state.combos:
-            return True
-        path = self.combo_line.text().strip()
-        if path and Path(path).exists():
-            self._load_combos(path)
-        if self.state.combos:
-            return True
-        QMessageBox.warning(self, "缺少账号", "请先导入账号 combo 文件。")
-        return False
-
-    def _on_combos_changed(self) -> None:
-        self._update_combo_label()
-        for task in self.tasks:
-            task.combo_count = len(self.state.combos)
-        self.task_model.set_tasks(self.tasks)
-        if self.current_task is not None:
+        if self.current_task is task:
+            self._detail_loading = True
             try:
-                row = self.tasks.index(self.current_task)
-            except ValueError:
-                row = -1
-            if row >= 0:
-                self.task_table.selectRow(row)
-        self._update_task_count()
+                self.combo_path_edit.setText(path)
+                self.combo_path_edit.setCursorPosition(0)
+                self.combo_count_label.setText(
+                    f"{result.count} 个账号 · 重复 {result.duplicates} · 非法 {result.invalid}"
+                )
+            finally:
+                self._detail_loading = False
+        self.task_model.update_task(task)
+        return True
+
+    def _ensure_task_combos(self, task: RunTask, notify: bool = True) -> bool:
+        path = task.combo_path.strip()
+        if not path:
+            if notify:
+                QMessageBox.warning(
+                    self, "缺少账号", f"任务「{task.config_name}」还没有配置 combo 文件。"
+                )
+            return False
+        if task.combos:
+            return True
+        return self._load_task_combos(task, path, notify=notify)
 
     def _on_configs_changed(self) -> None:
         # 配置文件更新后不自动重载运行中的任务；刷新任务的配置名。
@@ -735,7 +761,10 @@ class RunPage(QWidget):
             proxy_mode="pool",
             proxy_urls={"http": "", "socks4": "", "socks5": ""},
             proxy_files={"http": "", "socks4": "", "socks5": ""},
-            combo_count=len(self.state.combos),
+            combo_path="",
+            combos=[],
+            combo_count=0,
+            combo_stats={},
         )
 
     def select_config(self, path: str) -> None:
@@ -786,6 +815,15 @@ class RunPage(QWidget):
             self._set_detail_enabled(True)
             self.task_name_label.setText(task.config_name)
             self.task_path_label.setText(task.config_path)
+            self.combo_path_edit.setText(task.combo_path)
+            if task.combos:
+                stats = task.combo_stats or {}
+                self.combo_count_label.setText(
+                    f"{task.combo_count} 个账号 · 重复 {stats.get('duplicates', 0)} · "
+                    f"非法 {stats.get('invalid', 0)}"
+                )
+            else:
+                self.combo_count_label.setText("未加载账号，点击「加载」")
             mode_index = self.proxy_mode_combo.findData(task.proxy_mode)
             self.proxy_mode_combo.setCurrentIndex(max(0, mode_index))
             for protocol, edit in self.proxy_url_edits.items():
@@ -817,6 +855,8 @@ class RunPage(QWidget):
         try:
             self.task_name_label.setText("未选择任务")
             self.task_path_label.setText("—")
+            self.combo_path_edit.setText("")
+            self.combo_count_label.setText("未加载账号")
             self.proxy_status.setText("—")
             self.result_model.clear()
             self.log_view.clear()
@@ -830,6 +870,7 @@ class RunPage(QWidget):
 
     def _set_detail_enabled(self, enabled: bool) -> None:
         widgets = [self.proxy_mode_combo,
+                   self.combo_path_edit, self.combo_browse_btn, self.combo_load_btn,
                    self.concurrency_spin, self.strategy_combo, self.retries_spin,
                    self.rate_spin, self.delay_min_spin, self.delay_max_spin,
                    self.save_invalid_check, self.stop_on_hit_check,
@@ -914,14 +955,18 @@ class RunPage(QWidget):
     # ------------------------------------------------------------------ 启停
 
     def start_all(self) -> None:
-        if not self._ensure_combos():
-            return
         if not self.tasks:
             QMessageBox.information(self, "没有任务", "请先添加要运行的配置。")
             return
         errors = []
         for task in list(self.tasks):
             if task.running:
+                continue
+            if not self._ensure_task_combos(task, notify=False):
+                errors.append(f"{task.config_name}: 未配置有效的 combo 数据源")
+                task.status = "错误"
+                task.error = "未配置有效的 combo 数据源"
+                self.task_model.update_task(task)
                 continue
             try:
                 self._start_task(task)
@@ -935,11 +980,11 @@ class RunPage(QWidget):
         self._update_task_count()
 
     def start_current_task(self) -> None:
-        if not self._ensure_combos():
-            return
         task = self.current_task
         if task is None:
             QMessageBox.information(self, "没有任务", "请先选择一个任务。")
+            return
+        if not self._ensure_task_combos(task):
             return
         try:
             self._start_task(task)
@@ -962,7 +1007,7 @@ class RunPage(QWidget):
         task.results.clear()
         task.run_id = uuid.uuid4().hex
         task.logs.append(
-            f"开始运行 {task.config_name} · 账号 {len(self.state.combos)} · "
+            f"开始运行 {task.config_name} · 账号 {len(task.combos)} · "
             f"代理 {task.proxy_label()} · 并发 {task.settings.concurrency}"
         )
         self._update_task_count()
@@ -971,7 +1016,7 @@ class RunPage(QWidget):
             self.result_model.clear()
         runner = RunnerThread(
             config,
-            list(self.state.combos),
+            list(task.combos),
             list(proxies),
             task.settings,
             self.state.storage,
@@ -1165,7 +1210,7 @@ class RunPage(QWidget):
 
     def _update_stats_view(self, task: RunTask) -> None:
         stats = task.stats or {}
-        total = int(stats.get("total") or task.combo_count or len(self.state.combos))
+        total = int(stats.get("total") or task.combo_count)
         done = int(stats.get("done", 0))
         paid = int(stats.get("paid", 0))
         free = int(stats.get("free", 0))
