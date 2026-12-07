@@ -7,7 +7,7 @@ import sys
 import traceback
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .. import APP_NAME
@@ -30,6 +30,25 @@ def _set_windows_app_id() -> None:
         pass
 
 
+def _dark_palette() -> QPalette:
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#0e1116"))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#e7eaf0"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("#10141b"))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#141922"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("#e7eaf0"))
+    palette.setColor(QPalette.ColorRole.Button, QColor("#212834"))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#dfe5ef"))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor("#35558f"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#1c222c"))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#dfe5ef"))
+    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#5f6879"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("#596274"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor("#596274"))
+    return palette
+
+
 def run_gui(smoke_test: bool = False) -> int:
     install_asyncio_policy()
     _set_windows_app_id()
@@ -41,6 +60,7 @@ def run_gui(smoke_test: bool = False) -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName("OpenBulletPy")
     app.setDesktopFileName("OpenBulletPy")
+    app.setPalette(_dark_palette())
     app_icon = make_icon()
     app.setWindowIcon(app_icon)
     app.setStyle("Fusion")

@@ -178,6 +178,43 @@ QPushButton#GhostButton:hover {
     background: #1d2430;
     color: #e7eaf0;
 }
+QComboBox QAbstractItemView {
+    background: #12161d;
+    background-color: #12161d;
+    color: #e7eaf0;
+    border: 1px solid #2b3441;
+    selection-background-color: #35558f;
+    selection-color: #ffffff;
+    outline: 0;
+    padding: 4px;
+}
+QComboBox QAbstractItemView::item {
+    color: #e7eaf0;
+    min-height: 26px;
+    padding: 4px 8px;
+}
+QComboBox QAbstractItemView::item:selected {
+    background: #35558f;
+    color: #ffffff;
+}
+QComboBox QAbstractItemView::item:hover {
+    background: #26344a;
+    color: #ffffff;
+}
+QComboBox QListView {
+    background: #12161d;
+    color: #e7eaf0;
+    border: 1px solid #2b3441;
+}
+QComboBox QListView::item {
+    color: #e7eaf0;
+    min-height: 26px;
+    padding: 4px 8px;
+}
+QComboBox QListView::item:selected {
+    background: #35558f;
+    color: #ffffff;
+}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: #10141b;
     border: 1px solid #2b3441;

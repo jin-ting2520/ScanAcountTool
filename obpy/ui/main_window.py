@@ -136,7 +136,9 @@ class MainWindow(QMainWindow):
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(i == index)
         page = self.stack.currentWidget()
-        if page is self.results_page:
+        if page is self.run_page:
+            self.run_page.show_task_list()
+        elif page is self.results_page:
             self.results_page.refresh()
         elif page is self.settings_page:
             self.settings_page.load_from_state()

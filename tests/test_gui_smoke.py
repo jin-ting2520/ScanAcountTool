@@ -39,6 +39,10 @@ def test_main_window_builds():
             window.run_page.select_config(os.path.join(root, "configs", "whitewhale_vpn.yaml"))
             app.processEvents()
             assert window.run_page.task_model.rowCount() == 2
+            assert window.run_page.view_stack.currentWidget() is window.run_page.list_page
+            window.run_page._open_task_detail(window.run_page.task_model.index(0, 0))
+            app.processEvents()
+            assert window.run_page.view_stack.currentWidget() is window.run_page.detail_page
         finally:
             window.close()
             app.processEvents()

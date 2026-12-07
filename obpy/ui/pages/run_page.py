@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -268,16 +269,24 @@ class RunPage(QWidget):
     # ------------------------------------------------------------------ 布局
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.view_stack = QStackedWidget()
+        outer.addWidget(self.view_stack)
+
+        self.list_page = QWidget()
+        root = QVBoxLayout(self.list_page)
         root.setContentsMargins(24, 20, 24, 18)
         root.setSpacing(10)
+        self.view_stack.addWidget(self.list_page)
 
         header = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(2)
         title = QLabel("运行控制台")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("多配置同时运行；每行一个配置，点击行查看该任务的代理、参数和结果")
+        subtitle = QLabel("多配置同时运行；进入时只显示运行配置列表，点击任务行进入详情")
         subtitle.setObjectName("PageSub")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -328,8 +337,7 @@ class RunPage(QWidget):
         toolbar.addWidget(self.task_hint, 1)
         root.addLayout(toolbar)
 
-        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
-        tasks_card = Card("运行任务", "单行显示，点击选择任务")
+        tasks_card = Card("运行任务", "单行显示；点击任意行进入对应任务详情")
         self.task_model = TaskTableModel(self)
         self.task_table = QTableView()
         self.task_table.setModel(self.task_model)
@@ -345,9 +353,27 @@ class RunPage(QWidget):
                               (6, 55), (7, 55), (8, 55), (9, 55), (10, 85)):
             header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
             header_view.resizeSection(column, width)
-        self.task_table.selectionModel().currentRowChanged.connect(self._select_task)
+        self.task_table.clicked.connect(self._open_task_detail)
         tasks_card.add(self.task_table, 1)
-        self.main_splitter.addWidget(tasks_card)
+        root.addWidget(tasks_card, 1)
+
+        self.detail_page = QWidget()
+        detail_page_layout = QVBoxLayout(self.detail_page)
+        detail_page_layout.setContentsMargins(24, 20, 24, 18)
+        detail_page_layout.setSpacing(10)
+        detail_header = QHBoxLayout()
+        back_btn = QPushButton("← 返回任务列表")
+        back_btn.setObjectName("GhostButton")
+        back_btn.clicked.connect(self.show_task_list)
+        detail_header.addWidget(back_btn)
+        detail_title = QLabel("任务详情")
+        detail_title.setObjectName("PageTitle")
+        detail_header.addWidget(detail_title)
+        detail_header.addStretch(1)
+        self.detail_badge = Badge("待运行", "muted")
+        detail_header.addWidget(self.detail_badge)
+        detail_page_layout.addLayout(detail_header)
+        self.view_stack.addWidget(self.detail_page)
 
         detail = QWidget()
         detail_layout = QHBoxLayout(detail)
@@ -534,9 +560,8 @@ class RunPage(QWidget):
         right_layout.addWidget(result_splitter, 1)
         detail_layout.addWidget(right, 1)
 
-        self.main_splitter.addWidget(detail)
-        self.main_splitter.setSizes([185, 680])
-        root.addWidget(self.main_splitter, 1)
+        detail_page_layout.addWidget(detail, 1)
+        self.view_stack.setCurrentWidget(self.list_page)
 
         self._connect_detail_signals()
         self._set_detail_enabled(False)
@@ -694,13 +719,34 @@ class RunPage(QWidget):
         self._update_task_count()
         self.task_table.selectRow(len(self.tasks) - 1)
 
-    def _select_task(self, current: QModelIndex, previous: QModelIndex = QModelIndex()) -> None:
-        task = self.task_model.task_at(current.row()) if current.isValid() else None
-        self.current_task = task
+    def _open_task_detail(self, index: QModelIndex) -> None:
+        task = self.task_model.task_at(index.row()) if index.isValid() else None
         if task is None:
-            self._clear_detail()
             return
+        self.current_task = task
         self._load_detail(task)
+        self.view_stack.setCurrentWidget(self.detail_page)
+
+    def show_task_list(self) -> None:
+        self.view_stack.setCurrentWidget(self.list_page)
+        self.task_model.set_tasks(self.tasks)
+        if self.current_task is not None:
+            try:
+                row = self.tasks.index(self.current_task)
+            except ValueError:
+                row = -1
+            if row >= 0:
+                self.task_table.selectRow(row)
+        self._update_task_count()
+
+    def _update_detail_badge(self, task: RunTask) -> None:
+        mapping = {
+            "运行中": "info", "已暂停": "free", "待运行": "muted",
+            "已完成": "paid", "已停止": "muted", "停止中": "free", "错误": "error",
+        }
+        self.detail_badge.set_status(mapping.get(task.status, "muted"), task.status)
+        self.task_name_label.setText(task.config_name)
+        self.task_path_label.setText(task.config_path)
 
     def _load_detail(self, task: RunTask) -> None:
         self._detail_loading = True
@@ -727,6 +773,7 @@ class RunPage(QWidget):
                 self.log_view.log(line, _log_level(line))
             self._update_stats_view(task)
             self._update_task_buttons(task)
+            self._update_detail_badge(task)
         finally:
             self._detail_loading = False
 
@@ -1031,6 +1078,7 @@ class RunPage(QWidget):
         self.task_table.clearSelection()
         self._clear_detail()
         self._update_task_count()
+        self.view_stack.setCurrentWidget(self.list_page)
 
     def any_running(self) -> bool:
         return any(task.running for task in self.tasks)
@@ -1070,6 +1118,7 @@ class RunPage(QWidget):
         self._update_task_count()
         if self.current_task is task:
             self._update_stats_view(task)
+            self._update_detail_badge(task)
             self.log_view.log(task.logs[-1], "accent")
             self.detail_status.setText(task.status)
         self.run_completed.emit()
@@ -1082,6 +1131,7 @@ class RunPage(QWidget):
         if self.current_task is task:
             self.log_view.log(message, "error")
             self.detail_status.setText("运行失败")
+            self._update_detail_badge(task)
         self.run_completed.emit()
 
     def _on_runner_finished(self, task: RunTask, runner: RunnerThread) -> None:
@@ -1121,6 +1171,7 @@ class RunPage(QWidget):
         self.progress.setValue(max(0, min(100, int(stats.get("progress", 0)))))
         self.progress_label.setText(f"{done} / {total}" if total else "—")
         self.detail_status.setText(task.error or task.status)
+        self._update_detail_badge(task)
 
     def _update_task_count(self) -> None:
         running = sum(1 for task in self.tasks if task.running)
@@ -1130,6 +1181,8 @@ class RunPage(QWidget):
         self.run_badge.set_status("info" if running else "muted",
                                   f"{running} 个运行中" if running else "就绪")
         self.stop_all_btn.setEnabled(running > 0)
+        if self.current_task is not None:
+            self._update_detail_badge(self.current_task)
 
 
 def _log_level(message: str) -> str:
