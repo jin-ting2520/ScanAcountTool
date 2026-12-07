@@ -23,9 +23,10 @@ def combo_hash(combo: Combo) -> str:
 
 
 def checkpoint_key(config_path: str, config_sha256: str, combo_path: str) -> str:
+    # 配置路径不参与 key：移动/复制配置目录后仍能识别同一份配置的断点。
+    # 配置内容用 SHA 区分，combo 文件仍按路径区分。
     raw = "\x00".join(
         (
-            str(Path(config_path).resolve()),
             str(config_sha256 or ""),
             str(Path(combo_path).resolve()),
         )

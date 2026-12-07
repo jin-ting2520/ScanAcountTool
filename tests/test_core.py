@@ -7,7 +7,7 @@ import pytest
 
 from obpy.core import crypto
 from obpy.core.checkpoints import CheckpointStore, checkpoint_key, combo_hash
-from obpy.core.models import Combo, Proxy
+from obpy.core.models import CheckResult, Combo, Proxy, RunStats
 from obpy.core.proxies import ProxyPool, parse_proxy_lines
 from obpy.core.transforms import apply_chain
 
@@ -152,6 +152,18 @@ def test_combo_parse():
     assert combo.password == "pa:ss:word"
     assert Combo.parse_line("# comment") is None
     assert Combo.parse_line("no-colon") is None
+
+
+def test_retry_error_not_counted_as_checked():
+    combo = Combo("user@test", "pass")
+    stats = RunStats(total=2)
+    stats.add(CheckResult(combo=combo, status="retry", label="无可用代理"))
+    stats.add(CheckResult(combo=combo, status="error", label="网络错误"))
+    assert stats.done == 0
+    assert stats.retry == 1
+    assert stats.error == 1
+    stats.add(CheckResult(combo=combo, status="invalid", label="无效"))
+    assert stats.done == 1
 
 
 def test_checkpoint_resume_and_error_retry(tmp_path):

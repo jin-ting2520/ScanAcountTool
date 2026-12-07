@@ -345,6 +345,8 @@ class RunStats:
         }
 
     def add(self, result: CheckResult) -> None:
-        self.done += 1
+        # retry/error 不是最终账号结论，不计入已检测；否则代理失败会被误算成已检测。
+        if result.status not in ("retry", "error", "skipped"):
+            self.done += 1
         if result.status in ("paid", "free", "invalid", "error", "retry"):
             setattr(self, result.status, getattr(self, result.status) + 1)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import traceback
 from typing import Any
 
@@ -183,7 +184,8 @@ class RemoteSourcesThread(QThread):
 
 
 class ProxyCheckThread(QThread):
-    checked = Signal(object, dict)  # (Proxy, result)
+    checked = Signal(object, dict)  # 兼容单条消费者；主界面优先使用 checked_batch
+    checked_batch = Signal(list)  # [(Proxy, result), ...]
     check_finished = Signal(int, int)
     check_failed = Signal(str)
 
@@ -203,9 +205,18 @@ class ProxyCheckThread(QThread):
         async def main() -> None:
             semaphore = asyncio.Semaphore(self.concurrency)
             ok_count = 0
+            batch: list[tuple[Proxy, dict]] = []
+            last_flush = time.monotonic()
+
+            def flush() -> None:
+                nonlocal batch, last_flush
+                if batch:
+                    self.checked_batch.emit(batch)
+                    batch = []
+                last_flush = time.monotonic()
 
             async def one(proxy: Proxy) -> None:
-                nonlocal ok_count
+                nonlocal ok_count, batch, last_flush
                 if self._cancel:
                     return
                 async with semaphore:
@@ -214,10 +225,13 @@ class ProxyCheckThread(QThread):
                     result = await check_proxy(proxy, self.check_url, self.timeout)
                     if result.get("ok"):
                         ok_count += 1
-                    self.checked.emit(proxy, result)
+                    batch.append((proxy, result))
+                    if len(batch) >= 50 or time.monotonic() - last_flush >= 0.1:
+                        flush()
 
             try:
                 await asyncio.gather(*(one(proxy) for proxy in self.proxies))
+                flush()
                 self.check_finished.emit(ok_count, len(self.proxies))
             except Exception as exc:  # noqa: BLE001
                 self.check_failed.emit(str(exc))

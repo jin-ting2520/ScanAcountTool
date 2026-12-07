@@ -167,6 +167,15 @@ class ConfigRunner:
                     break
                 except HttpError as exc:
                     last_error = exc
+                    # 代理连接/超时不在同一个死代理上重试，直接返回给引擎换代理。
+                    if exc.kind in ("proxy", "timeout", "tls"):
+                        return build(
+                            "retry",
+                            "请求失败",
+                            str(exc),
+                            error=str(exc),
+                            error_kind=exc.kind,
+                        )
                     if attempt < retries:
                         await _sleep(retry_delay * (attempt + 1))
                         continue

@@ -137,6 +137,7 @@ class ProxyTableModel(QAbstractTableModel):
         super().__init__(parent)
         self.proxies: list[Proxy] = []
         self.status: dict[tuple, dict[str, Any]] = {}
+        self._row_by_key: dict[tuple, int] = {}
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
         return 0 if parent.isValid() else len(self.proxies)
@@ -204,11 +205,36 @@ class ProxyTableModel(QAbstractTableModel):
         self.beginResetModel()
         self.proxies = list(proxies)
         self.status = {}
+        self._row_by_key = {proxy.key: row for row, proxy in enumerate(self.proxies)}
         self.endResetModel()
 
     def update_status(self, proxy: Proxy, data: dict[str, Any]) -> None:
         self.status[proxy.key] = data
         self._emit_row(proxy)
+
+    def update_statuses(self, items: list[tuple[Proxy, dict[str, Any]]]) -> None:
+        rows: list[int] = []
+        for proxy, data in items:
+            self.status[proxy.key] = data
+            row = self._row_by_key.get(proxy.key)
+            if row is not None:
+                rows.append(row)
+        if rows:
+            self.dataChanged.emit(
+                self.index(min(rows), 0),
+                self.index(max(rows), len(self.COLUMNS) - 1),
+            )
+
+    def set_all_checking(self, checking: bool) -> None:
+        for proxy in self.proxies:
+            current = dict(self.status.get(proxy.key, {}))
+            current["checking"] = checking
+            self.status[proxy.key] = current
+        if self.proxies:
+            self.dataChanged.emit(
+                self.index(0, 0),
+                self.index(len(self.proxies) - 1, len(self.COLUMNS) - 1),
+            )
 
     def set_checking(self, proxy: Proxy, checking: bool) -> None:
         current = dict(self.status.get(proxy.key, {}))
@@ -217,9 +243,8 @@ class ProxyTableModel(QAbstractTableModel):
         self._emit_row(proxy)
 
     def _emit_row(self, proxy: Proxy) -> None:
-        try:
-            row = self.proxies.index(proxy)
-        except ValueError:
+        row = self._row_by_key.get(proxy.key)
+        if row is None:
             return
         self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.COLUMNS) - 1))
 

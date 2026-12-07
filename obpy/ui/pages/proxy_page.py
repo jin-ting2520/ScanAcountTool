@@ -478,8 +478,7 @@ class ProxyPage(QWidget):
         if self.check_thread is not None and self.check_thread.isRunning():
             self.check_thread.cancel()
             self.check_thread.wait(2000)
-        for proxy in self.state.proxies:
-            self.model.set_checking(proxy, True)
+        self.model.set_all_checking(True)
         self.check_btn.setEnabled(False)
         self.check_hint.setText("正在检测代理…")
         self._update_status_label()
@@ -490,12 +489,18 @@ class ProxyPage(QWidget):
             concurrency=min(30, max(1, len(self.state.proxies))),
             parent=self,
         )
-        thread.checked.connect(self._proxy_checked)
+        thread.checked_batch.connect(self._proxy_checked_batch)
         thread.check_finished.connect(self._check_finished)
         thread.check_failed.connect(self._check_failed)
         thread.finished.connect(thread.deleteLater)
         self.check_thread = thread
         thread.start()
+
+    def _proxy_checked_batch(self, items: list) -> None:
+        for proxy, result in items:
+            self.state.proxy_status[proxy.key] = result
+        self.model.update_statuses(items)
+        self._update_status_label()
 
     def _proxy_checked(self, proxy, result: dict) -> None:
         self.state.proxy_status[proxy.key] = result
