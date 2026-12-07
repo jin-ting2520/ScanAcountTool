@@ -4,6 +4,6 @@
 接口测试 / 账号检测引擎与桌面客户端。
 """
 
-__version__ = "1.4.5"
+__version__ = "1.0.1"
 APP_NAME = "OpenBulletPy"
 APP_NAME_CN = "接口测试与账号检测"
