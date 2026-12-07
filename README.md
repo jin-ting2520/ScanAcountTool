@@ -43,7 +43,7 @@ ScanAccountTool 把一个检测任务拆成「配置 + 账号 + 代理 + 并发�
 | 打包 | 提供 PyInstaller spec + `build_exe.bat`，可生成单文件 `dist/ScanAccountTool.exe` |
 | CLI | 无界面批量运行、限速、导出、代理检测、配置校验 |
 | 结果输出 | 按配置把指定提取字段组装成 JSON 或文本，写入数据库 `details_json.output`，不改变结果表格列 |
-| 测试 | 39 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
+| 测试 | 40 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
 
 ## 快速开始
 
@@ -230,6 +230,7 @@ output:
 顶部导航「常用方法」是独立页面，提供：
 
 - 内置方法搜索、分类筛选和说明（哈希/HMAC、编码、压缩、加解密、JSON、正则、字符串、URL、时间随机、HTTP 断言等通用接口测试方法）；
+- 「随机 UA」方法：从内置 20 条常见浏览器 User-Agent 中随机返回一条；
 - 复制 `${...}` 片段；
 - 自定义 Python 方法的新增、编辑、删除；
 - 自定义方法默认填入一个完整示例（import、哈希、Base64、JSON、参数和异常处理）。
@@ -319,6 +320,27 @@ classify:
 
 完整字段、模板函数和加解密步骤见 [`docs/CONFIG.md`](docs/CONFIG.md)。
 
+## LadderVPN 登录检测配置
+
+配置文件：[`configs/laddervpn_login.yaml`](configs/laddervpn_login.yaml)
+
+已确认的登录流程：
+
+```text
+POST https://www.laddervpn.org/ucenter/login
+Content-Type: application/x-www-form-urlencoded
+email=<urlencode(username)>
+password=<urlencode(password)>
+```
+
+- 登录失败会重定向回 `/ucenter/login` 或显示 `Sign-in failed`；
+- 配置会再访问 `/ucenter/index`，提取套餐页标题和套餐关键词；
+- 当前把登录成功标记为 **valid / 登录有效**，并输出 `login_title`、`panel_title`、`plan_hint`、`final_url`。
+
+> `/ucenter/index#/ladder/manageplan` 是 Angular 单页应用，套餐数据由前端接口加载；  
+> 免费账号页面也可能出现 VIP/升级字样，不能只凭页面文本判付费。  
+> 要完成 paid/free 分类，需要用**授权测试账号**抓取套餐接口响应后再补 `classify` 规则。
+
 ## 代理格式
 
 ```text
@@ -390,7 +412,7 @@ dist\ScanAccountTool.exe --smoke-test
 │  ├─ settings.py      # 桌面设置
 │  └─ paths.py         # 源码/打包路径
 ├─ assets/             # 应用图标
-├─ configs/            # 检测配置（含白鲸VPN）
+├─ configs/            # 检测配置（白鲸VPN / LadderVPN / 示例）
 ├─ combos/             # 示例账号（虚构）
 ├─ proxies/            # 示例代理格式（不可用）
 ├─ tests/              # pytest + mock 服务器 + 本地代理

@@ -1,0 +1,93 @@
+schema: obpy/v1
+name: LadderVPN 登录检测
+description: >-
+  LadderVPN 网页端登录检测。登录接口 /ucenter/login 已确认（表单 email/password）。
+  /ucenter/index#/ladder/manageplan 是登录后的 Angular 单页应用，套餐数据由前端接口加载；
+  当前配置以“登录是否成功”为主，并额外提取套餐页面文本，待用授权测试账号确认套餐接口后再补 paid/free 分类。
+author: ScanAccountTool
+version: "1.0"
+tags: [LadderVPN, VPN, 登录检测]
+hit_statuses: [valid]
+default_result: invalid
+default_label: 无效
+
+defaults:
+  timeout: 25
+  retries: 0
+  retry_delay: 1.0
+  follow_redirects: true
+  verify_tls: true
+
+variables:
+  base: "https://www.laddervpn.org"
+  ua: "${random_ua()}"
+
+requests:
+  - id: login
+    method: POST
+    url: "${base}/ucenter/login"
+    headers:
+      User-Agent: "${ua}"
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      Content-Type: "application/x-www-form-urlencoded"
+      Origin: "${base}"
+      Referer: "${base}/ucenter/login"
+    body: "email=${urlencode(username)}&password=${urlencode(password)}"
+    body_type: form
+    extract:
+      login_title:
+        regex: "<title>([^<]+)</title>"
+        group: 1
+        default: ""
+      login_error:
+        regex: "Sign-in failed[^<]*"
+        group: 0
+        default: ""
+      final_url:
+        expr: "response.get('url', '')"
+    checks:
+      - if: "http_status >= 400 or contains(body, 'Sign-in failed') or contains(body, '账号或密码错误') or '/ucenter/login' in final_url"
+        result: invalid
+        label: 登录失败
+        reason: "${coalesce(login_error, '账号或密码错误 / 登录被拒绝')}"
+        stop: true
+
+  - id: panel
+    method: GET
+    url: "${base}/ucenter/index"
+    headers:
+      User-Agent: "${ua}"
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      Referer: "${base}/ucenter/index"
+    extract:
+      panel_title:
+        regex: "<title>([^<]+)</title>"
+        group: 1
+        default: ""
+      # 仅作为展示信息；套餐页为 SPA，免费账号也可能出现升级/VIP 字样，不能直接据此判付费。
+      plan_hint:
+        regex: "(?is)(One Month Plan|Three Month Plan|Six Month Plan|One Year Plan|VIP|Premium|套餐|到期|expires)"
+        group: 0
+        default: ""
+    checks:
+      - if: "http_status >= 400 or contains(panel_title, 'Login') or contains(panel_title, '登录')"
+        result: invalid
+        label: 套餐页未登录
+        reason: "套餐页返回登录页：${panel_title}"
+        stop: true
+
+output:
+  format: json
+  fields: [login_title, panel_title, plan_hint, final_url]
+
+classify:
+  # 登录成功且套餐页可访问：先标记为 valid。
+  # TODO: 用授权测试账号抓取 /ucenter/index 的套餐接口响应后，在这里增加 paid/free 规则。
+  - result: valid
+    label: 登录有效
+    reason: "LadderVPN 登录成功；套餐页面可访问，套餐字段待补充"
+    details:
+      login_title: "${login_title}"
+      panel_title: "${panel_title}"
+      plan_hint: "${plan_hint}"
+      final_url: "${final_url}"

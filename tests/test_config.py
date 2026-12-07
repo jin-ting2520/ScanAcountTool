@@ -5,7 +5,14 @@ import gzip
 import pytest
 
 from obpy.core.config import ConfigError, config_from_dict, load_config
-from obpy.core.template import EvalError, eval_condition, eval_expr, render_string, render_text
+from obpy.core.template import (
+    USER_AGENTS,
+    EvalError,
+    eval_condition,
+    eval_expr,
+    render_string,
+    render_text,
+)
 
 
 def test_whitewhale_config_loads():
@@ -15,6 +22,14 @@ def test_whitewhale_config_loads():
     assert config.requests[0].method == "POST"
     assert config.requests[1].method == "GET"
     assert config.hit_statuses == ["paid"]
+
+
+def test_laddervpn_config_loads():
+    config = load_config("configs/laddervpn_login.yaml")
+    assert "LadderVPN" in config.name
+    assert len(config.requests) == 2
+    assert config.requests[0].method == "POST"
+    assert config.output["format"] == "json"
 
 
 def test_config_requires_request():
@@ -34,6 +49,8 @@ def test_template_helpers():
 
 def test_template_api_testing_helpers():
     assert len(eval_expr("sha384('x')", {})) == 96
+    assert eval_expr("random_ua()", {}) in USER_AGENTS
+    assert len(USER_AGENTS) == 20
     assert eval_expr("base64url_decode(base64url_encode('hello'))", {}) == "hello"
     assert eval_expr("crc32('abc')", {}) == 891568578
     assert eval_expr("query_params('a=1&b=2')", {}) == {"a": "1", "b": "2"}

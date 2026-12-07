@@ -136,6 +136,8 @@ METHODS: list[dict[str, str]] = [
     {"category": "正则/字符串", "name": "合并列表", "snippet": "${join(items, ',')}",
      "desc": "把列表合并为字符串"},
     # 时间 / 随机
+    {"category": "时间/随机", "name": "随机 UA", "snippet": "${random_ua()}",
+     "desc": "从内置 20 条常见浏览器 User-Agent 中随机返回一条"},
     {"category": "时间/随机", "name": "毫秒时间戳", "snippet": "${now_ms()}",
      "desc": "当前毫秒时间戳，常用于 ts 参数"},
     {"category": "时间/随机", "name": "秒时间戳", "snippet": "${now_ts()}",

@@ -109,7 +109,7 @@ requests:
 | URL | `urljoin(base,path)` `query_params(query)` |
 | 文本 | `lower` `upper` `strip` `contains` `startswith` `endswith` `split` `join` `int_or` |
 | 列表 | `has_item(items,key,value)` |
-| 时间/随机 | `now_ms()` `now_ts()` `now_iso()` `random_hex(n)` `random_int(a,b)` `uuid4()` |
+| 时间/随机 | `now_ms()` `now_ts()` `now_iso()` `random_hex(n)` `random_int(a,b)` `random_ua()` `uuid4()` |
 | 内置 | `len` `str` `int` `float` `bool` `any` `all` `min` `max` `sum` `sorted` `list` `dict` `set` `tuple` `range` `abs` `round` `enumerate` `zip` `isinstance` |
 
 示例：
