@@ -24,6 +24,7 @@ from . import crypto
 from .extractor import json_get
 
 _EXPR_RE = re.compile(r"\$\{([^{}]+)\}")
+_BARE_RE = re.compile(r"(?<!\$)\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 class EvalError(ValueError):
@@ -436,14 +437,22 @@ def eval_condition(expression: str, context: dict[str, Any]) -> bool:
 
 
 def render_string(value: str, context: dict[str, Any]) -> Any:
-    if "${" not in value:
+    has_expr = "${" in value
+    has_bare = bool(_BARE_RE.search(value))
+    if not has_expr and not has_bare:
         return value
-    matches = list(_EXPR_RE.finditer(value))
-    if not matches:
-        return value
-    if len(matches) == 1 and matches[0].span() == (0, len(value)):
-        return eval_expr(matches[0].group(1), context)
-    return _EXPR_RE.sub(lambda m: _as_text(eval_expr(m.group(1), context)), value)
+    if has_expr:
+        matches = list(_EXPR_RE.finditer(value))
+        if matches and len(matches) == 1 and matches[0].span() == (0, len(value)) and not has_bare:
+            return eval_expr(matches[0].group(1), context)
+        value = _EXPR_RE.sub(lambda m: _as_text(eval_expr(m.group(1), context)), value)
+    if has_bare:
+        # 兼容简写 {host}；只做简单变量名替换，不执行表达式。
+        value = _BARE_RE.sub(
+            lambda m: _as_text(context[m.group(1)]) if m.group(1) in context else m.group(0),
+            value,
+        )
+    return value
 
 
 def render(value: Any, context: dict[str, Any]) -> Any:

@@ -19,13 +19,15 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..core.custom_methods import CustomMethod, CustomMethodError, CustomMethodStore, compile_method
+from ..core.custom_methods import (
+    DEFAULT_METHOD_CODE,
+    CustomMethod,
+    CustomMethodError,
+    CustomMethodStore,
+    compile_method,
+)
 
-
-_EXAMPLE = '''def run(value, times=1):
-    """把输入重复 times 次，返回字符串。"""
-    return str(value) * int(times)
-'''
+_EXAMPLE_NAME = "example_digest"
 
 
 class CustomMethodDialog(QDialog):
@@ -63,19 +65,20 @@ class CustomMethodDialog(QDialog):
         root.addLayout(form)
 
         hint = QLabel(
-            "Python 脚本必须定义 run(...)。可用模块：re、json、base64、hashlib、hmac、math、random、"
-            "string、time、datetime、secrets、urllib_parse、crypto；没有 open/import。"
+            "Python 脚本必须定义 run(...)。支持 import 标准库/已安装第三方库，也可直接使用 "
+            "re、json、base64、hashlib、hmac、math、random、string、time、datetime、"
+            "secrets、urllib_parse、crypto。自定义脚本不是安全沙箱。"
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
         root.addWidget(hint)
 
-        code_label = QLabel("Python 脚本")
+        code_label = QLabel("Python 脚本（新增时默认填入完整示例）")
         code_label.setObjectName("SectionTitle")
         root.addWidget(code_label)
         self.code_edit = QPlainTextEdit()
         self.code_edit.setFont(QFont("Cascadia Mono", 9))
-        self.code_edit.setPlaceholderText(_EXAMPLE)
+        self.code_edit.setPlaceholderText(DEFAULT_METHOD_CODE)
         root.addWidget(self.code_edit, 1)
 
         test_group = QLabel("测试（可选）")
@@ -98,7 +101,7 @@ class CustomMethodDialog(QDialog):
         root.addWidget(self.test_output)
 
         warning = QLabel(
-            "⚠ 自定义方法会在程序内执行 Python 代码，请只添加和运行你自己信任的脚本。"
+            "⚠ 支持 import；脚本可访问网络和文件系统，请只添加和运行你自己信任的代码。"
         )
         warning.setObjectName("Tiny")
         warning.setStyleSheet("color: #f59e0b;")
@@ -112,14 +115,27 @@ class CustomMethodDialog(QDialog):
 
     def _load(self) -> None:
         if self.method is None:
-            self.code_edit.setPlainText(_EXAMPLE)
-            self.category_edit.setText("自定义")
+            name = self._unique_example_name()
+            self.name_edit.setText(name)
+            self.category_edit.setText("示例")
+            self.description_edit.setText("完整示例：import、SHA-256、Base64、JSON、参数和异常处理")
+            self.snippet_edit.setText(f"${{{name}(username)}}")
+            self.code_edit.setPlainText(DEFAULT_METHOD_CODE)
             return
         self.name_edit.setText(self.method.name)
         self.category_edit.setText(self.method.category)
         self.description_edit.setText(self.method.description)
         self.snippet_edit.setText(self.method.snippet)
         self.code_edit.setPlainText(self.method.code)
+
+    def _unique_example_name(self) -> str:
+        existing = {item.name for item in self.store.methods}
+        name = _EXAMPLE_NAME
+        index = 2
+        while name in existing:
+            name = f"{_EXAMPLE_NAME}_{index}"
+            index += 1
+        return name
 
     def _default_snippet(self) -> None:
         name = self.name_edit.text().strip() or "my_method"

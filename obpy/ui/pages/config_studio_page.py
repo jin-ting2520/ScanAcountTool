@@ -1,4 +1,4 @@
-"""配置列表：全部配置 + 可视化编辑 + 源码 + 常用方法。"""
+"""配置列表：全部配置 + 可视化编辑 + 源码。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QApplication,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -49,7 +48,7 @@ from ...core.config import (
 from ...core.util import safe_filename
 from ...paths import CONFIG_DIR
 from ..config_dialogs import RuleDialog
-from ..methods_palette import MethodsPalette
+from ..highlighters import TemplateHighlighter
 from ..module_picker import ChoiceDialog
 from ..request_editor import RequestEditor
 from ..state import AppState
@@ -88,12 +87,8 @@ class ConfigStudioPage(QWidget):
         self.current_request_index = -1
         self._loading = False
         self._suppress_list = False
-        self._last_editor: QWidget | None = None
         self._build_ui()
         self.state.configs_changed.connect(self._on_configs_changed)
-        app = QApplication.instance()
-        if app is not None:
-            app.focusChanged.connect(self._on_focus_changed)
         self.refresh_list()
         self._update_status()
 
@@ -164,11 +159,8 @@ class ConfigStudioPage(QWidget):
         self.tabs = QTabWidget()
         self.visual_tab = self._build_visual_tab()
         self.source_tab = self._build_source_tab()
-        self.methods_palette = MethodsPalette(self.state.custom_methods)
-        self.methods_palette.insert_requested.connect(self._insert_snippet)
         self.tabs.addTab(self.visual_tab, "可视化编辑")
         self.tabs.addTab(self.source_tab, "YAML / JSON 源码")
-        self.tabs.addTab(self.methods_palette, "常用方法")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.splitter.addWidget(self.tabs)
         self.splitter.setSizes([280, 1060])
@@ -391,6 +383,7 @@ class ConfigStudioPage(QWidget):
         self.source_edit = QPlainTextEdit()
         self.source_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.source_edit.textChanged.connect(self._mark_dirty)
+        self.source_highlighter = TemplateHighlighter(self.source_edit.document(), self)
         layout.addWidget(self.source_edit, 1)
         row = QHBoxLayout()
         apply_btn = QPushButton("应用源码到可视化")
@@ -762,7 +755,6 @@ class ConfigStudioPage(QWidget):
                 {"icon": "⇄", "title": "请求", "desc": "新增一个 HTTP 请求（方法、URL、Body、Headers）", "value": "request"},
                 {"icon": "◈", "title": "解析", "desc": "新增解码/解密步骤，或从响应中提取字段", "value": "parse"},
                 {"icon": "✓", "title": "断言", "desc": "新增 if 条件、结果和原因，命中后结束请求", "value": "assertion"},
-                {"icon": "ƒ", "title": "常见方法", "desc": "打开方法面板并新增自定义 Python 方法", "value": "method"},
             ],
             self,
         )
@@ -775,9 +767,6 @@ class ConfigStudioPage(QWidget):
             self._choose_parse_module()
         elif choice == "assertion":
             self._add_assertion_module()
-        elif choice == "method":
-            self.tabs.setCurrentIndex(2)
-            self.methods_palette.open_new_custom()
 
     def _choose_parse_module(self) -> None:
         if not self._ensure_current_request():
@@ -1103,24 +1092,6 @@ class ConfigStudioPage(QWidget):
         self.tabs.setCurrentIndex(0)
 
     # ------------------------------------------------------------------ 输入框/状态
-
-    def _on_focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:
-        if new is None or not self.isAncestorOf(new):
-            return
-        if isinstance(new, (QLineEdit, QPlainTextEdit)):
-            self._last_editor = new
-
-    def _insert_snippet(self, snippet: str) -> None:
-        editor = self._last_editor
-        if editor is None:
-            QApplication.clipboard().setText(snippet)
-            self.status_label.setText("已复制片段到剪贴板（先点击一个输入框再插入）")
-            return
-        if isinstance(editor, QPlainTextEdit):
-            editor.textCursor().insertText(snippet)
-        elif isinstance(editor, QLineEdit):
-            editor.insert(snippet)
-        self.status_label.setText("已插入片段（切回可视化/源码页查看）")
 
     def _mark_dirty(self, *_args) -> None:
         if self._loading or self.doc is None:

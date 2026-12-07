@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from ..core.config import VALID_RESULTS, _check_expr
 from ..core.template import EvalError
+from .highlighters import TemplateHighlighter
 
 
 DECODE_TYPES = [
@@ -493,6 +494,7 @@ class RuleDialog(QDialog):
         self.if_edit = QPlainTextEdit()
         self.if_edit.setPlaceholderText("条件表达式；留空表示 else")
         self.if_edit.setMaximumHeight(80)
+        self.if_highlighter = TemplateHighlighter(self.if_edit.document(), self)
         form.addRow("条件 if", self.if_edit)
         self.result_combo = _combo([
             ("invalid 无效", "invalid"), ("free 免费无效", "free"), ("paid 有效付费", "paid"),
@@ -505,6 +507,7 @@ class RuleDialog(QDialog):
         self.reason_edit = QPlainTextEdit()
         self.reason_edit.setPlaceholderText("原因模板，可使用 ${...}")
         self.reason_edit.setMaximumHeight(80)
+        self.reason_highlighter = TemplateHighlighter(self.reason_edit.document(), self)
         form.addRow("原因", self.reason_edit)
         self.stop_check = QCheckBox("命中后停止后续请求（断言）")
         if self.allow_stop:
@@ -515,6 +518,7 @@ class RuleDialog(QDialog):
         layout.addWidget(label)
         self.details_edit = QPlainTextEdit()
         self.details_edit.setPlaceholderText('{"plan": "${abstract}"}')
+        self.details_highlighter = TemplateHighlighter(self.details_edit.document(), self)
         layout.addWidget(self.details_edit, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)

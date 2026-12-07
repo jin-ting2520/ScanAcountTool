@@ -5,13 +5,16 @@
     ${my_method(password)}
     ${my_method(username, 2)}
 
-脚本要求定义一个 `run` 函数：
+脚本要求定义一个 `run` 函数，可以直接 import 标准库或已安装的第三方库：
+
+    import math
+    from hashlib import sha256
 
     def run(value, times=1):
         return str(value) * int(times)
 
-自定义方法保存在 `data/custom_methods.json`，只在受信任的本地配置中使用。
-这里的受限 builtins 不是安全沙箱；不要加载来源不明的脚本。
+自定义方法保存在 `data/custom_methods.json`。这里的 builtins 只做了精简，
+不是安全沙箱；import 可以访问文件系统和网络，只运行你自己信任的脚本。
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import importlib
 import json
 import math
 import os
@@ -41,6 +45,35 @@ from .template import EvalError
 
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 MAX_CODE = 50_000
+
+DEFAULT_METHOD_CODE = '''"""完整示例：演示 import、参数、异常处理和返回值。
+
+在配置中调用：
+    ${example_digest(username)}
+    ${example_digest(username, "salt", False)}
+"""
+
+import base64
+import hashlib
+import json
+import re
+
+
+def run(value, salt="scanacount", upper=True):
+    """返回 JSON 字符串：SHA-256 摘要、Base64 和去空白长度。"""
+    text = f"{value}:{salt}"
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    data = {
+        "value": str(value),
+        "salt": str(salt),
+        "digest": digest,
+        "encoded": encoded,
+        "length": len(re.sub(r"\\s+", "", str(value))),
+    }
+    result = json.dumps(data, ensure_ascii=False, sort_keys=True)
+    return result.upper() if upper else result
+'''
 
 
 class CustomMethodError(ValueError):
@@ -96,8 +129,26 @@ class CustomMethod:
         )
 
 
+def _custom_import(
+    name: str,
+    globals: dict[str, Any] | None = None,
+    locals: dict[str, Any] | None = None,
+    fromlist: tuple[str, ...] = (),
+    level: int = 0,
+) -> Any:
+    """给自定义脚本用的 import 实现，避开 PySide6 对内置 __import__ 的补丁。"""
+    if level:
+        raise ImportError("自定义方法不支持相对 import")
+    module = importlib.import_module(name)
+    if fromlist:
+        return module
+    # `import a.b` 在 Python 中绑定顶层 a；`import a.b as x` 会自行取 a.b。
+    return importlib.import_module(name.split(".", 1)[0])
+
+
 def _safe_builtins() -> dict[str, Any]:
     return {
+        "__import__": _custom_import,
         "abs": abs, "all": all, "any": any, "bin": bin, "bool": bool, "bytes": bytes,
         "chr": chr, "dict": dict, "divmod": divmod, "enumerate": enumerate, "filter": filter,
         "float": float, "format": format, "hex": hex, "int": int, "isinstance": isinstance,

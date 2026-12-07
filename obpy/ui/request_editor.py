@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config_dialogs import DecodeStepDialog, ExtractRuleDialog, RuleDialog
+from .highlighters import TemplateHighlighter
 
 
 def _small_button(text: str) -> QPushButton:
@@ -97,12 +98,14 @@ class RequestEditor(QWidget):
         self.url_edit = QPlainTextEdit()
         self.url_edit.setPlaceholderText("https://api.example.com/login?x=${...}")
         self.url_edit.setMaximumHeight(58)
+        self.url_highlighter = TemplateHighlighter(self.url_edit.document(), self)
         self.body_type_combo = QComboBox()
         for label, value in [("自动", "auto"), ("表单 form", "form"), ("JSON", "json"), ("原始 raw", "raw")]:
             self.body_type_combo.addItem(label, value)
         self.body_edit = QPlainTextEdit()
         self.body_edit.setPlaceholderText('表单：user=${username}&pass=${md5(password)}\nJSON：{"user": "${username}"}')
         self.body_edit.setMaximumHeight(100)
+        self.body_highlighter = TemplateHighlighter(self.body_edit.document(), self)
         self.body_error = QLabel("")
         self.body_error.setObjectName("Tiny")
         self.body_error.setStyleSheet("color: #f59e0b;")

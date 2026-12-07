@@ -1,4 +1,4 @@
-"""可视化编辑器里的常用方法面板（内置 + 自定义 Python 方法）。"""
+"""常用方法面板（内置表达式 + 自定义 Python 方法；支持独立页面和配置编辑器插入模式）。"""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from ..core.custom_methods import CustomMethodStore
 from .custom_method_dialog import CustomMethodDialog
+from .highlighters import TemplateHighlighter
 from .widgets import Card
 
 METHODS: list[dict[str, str]] = [
@@ -88,9 +89,10 @@ METHODS: list[dict[str, str]] = [
 class MethodsPalette(QWidget):
     insert_requested = Signal(str)
 
-    def __init__(self, store: CustomMethodStore, parent=None):
+    def __init__(self, store: CustomMethodStore, parent=None, allow_insert: bool = True):
         super().__init__(parent)
         self.store = store
+        self.allow_insert = allow_insert
         self.items: list[dict[str, Any]] = []
         self._build()
         self.refresh()
@@ -100,8 +102,13 @@ class MethodsPalette(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
         hint = QLabel(
-            "常用表达式与字段写法。点击「插入到当前输入框」会写入最近获得焦点的 URL / Body / 条件等文本框；"
-            "也可以复制到剪贴板。自定义方法使用 Python 编写并保存到 data/custom_methods.json。"
+            (
+                "常用表达式与字段写法。点击「插入到当前输入框」会写入最近获得焦点的 URL / Body / 条件等文本框；"
+                "也可以复制到剪贴板。自定义方法使用 Python 编写并保存到 data/custom_methods.json。"
+            ) if self.allow_insert else (
+                "常用表达式与字段写法；可复制片段到配置的 URL、Body、断言中使用。"
+                "自定义方法使用 Python 编写并保存到 data/custom_methods.json。"
+            )
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
@@ -111,15 +118,16 @@ class MethodsPalette(QWidget):
         self.search_edit.setPlaceholderText("搜索方法或说明…")
         self.search_edit.textChanged.connect(self.refresh)
         row.addWidget(self.search_edit, 1)
-        insert_btn = QPushButton("插入到当前输入框")
-        insert_btn.setObjectName("PrimaryButton")
-        insert_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        insert_btn.clicked.connect(self._insert)
+        if self.allow_insert:
+            insert_btn = QPushButton("插入到当前输入框")
+            insert_btn.setObjectName("PrimaryButton")
+            insert_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            insert_btn.clicked.connect(self._insert)
+            row.addWidget(insert_btn)
         copy_btn = QPushButton("复制片段")
         copy_btn.setObjectName("GhostButton")
         copy_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         copy_btn.clicked.connect(self._copy)
-        row.addWidget(insert_btn)
         row.addWidget(copy_btn)
         root.addLayout(row)
 
@@ -146,13 +154,15 @@ class MethodsPalette(QWidget):
         left = Card("方法")
         self.list_widget = QListWidget()
         self.list_widget.currentRowChanged.connect(self._preview)
-        self.list_widget.itemDoubleClicked.connect(lambda _: self._insert())
+        if self.allow_insert:
+            self.list_widget.itemDoubleClicked.connect(lambda _: self._insert())
         left.add(self.list_widget, 1)
         splitter.addWidget(left)
         right = Card("片段预览")
         self.preview = QPlainTextEdit()
         self.preview.setReadOnly(True)
         self.preview.setPlaceholderText("选择左侧方法查看说明")
+        self.preview_highlighter = TemplateHighlighter(self.preview.document(), self)
         right.add(self.preview, 1)
         self.desc_label = QLabel("")
         self.desc_label.setObjectName("Muted")
@@ -220,6 +230,8 @@ class MethodsPalette(QWidget):
         self.desc_label.setText(item["desc"])
 
     def _insert(self) -> None:
+        if not self.allow_insert:
+            return
         item = self._current()
         if item is None:
             return

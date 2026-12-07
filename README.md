@@ -34,13 +34,14 @@ OpenBulletPy 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参�
 | 代理失效恢复 | 代理池全部被 ban/标记为 dead 后，自动重新请求已配置的代理 URL 获取新代理 |
 | 配置 DSL | 请求链、模板变量、JSON 路径提取、正则、断言、分类规则、共享变量；兼容 `assertions`/`parsing`/`classification` 等别名 |
 | 配置列表 | 顶部导航；全部配置、可视化编辑请求、解析/解码、字段提取、断言、分类、变量；支持源码/YAML 双向编辑、取消编辑 |
-| 自定义方法 | 在「常用方法」中用 Python 编写并保存方法，自动注册为 `${my_method(...)}` 表达式 |
+| 自定义方法 | 顶部菜单「常用方法」；新增时默认填入完整示例，支持 Python import，保存为 `${my_method(...)}` 表达式 |
+| 变量高亮 | 配置源码、URL、Body、断言原因/详情中的 `${host}`、`{host}` 引用会高亮显示 |
 | 加解密 | MD5/SHA1/SHA256/SHA512、HMAC、Base64/Hex/URL、DES/3DES、AES-CBC/CTR/CFB/OFB/GCM、RSA、RC4、XOR、JWT、gzip/zlib |
 | 存储 | SQLite WAL，后台批量写入；成功账号自动保存，可选保存失败结果 |
-| 界面 | PySide6 暗色 GUI：顶部导航、多任务运行控制台、配置列表、代理池、账号、结果库、设置 |
+| 界面 | PySide6 暗色 GUI：顶部导航、多任务运行控制台、配置列表、常用方法、代理池、账号、结果库、设置 |
 | 打包 | 提供 PyInstaller spec + `build_exe.bat`，可生成单文件 `dist/OpenBulletPy.exe` |
 | CLI | 无界面批量运行、限速、导出、代理检测、配置校验 |
-| 测试 | 34 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
+| 测试 | 36 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
 
 ## 快速开始
 
@@ -123,7 +124,7 @@ python -m obpy version
 
 ## 界面概览
 
-- **顶部导航**：运行控制台、配置列表、代理池、账号 Combo、结果库、设置。
+- **顶部导航**：运行控制台、配置列表、常用方法、代理池、账号 Combo、结果库、设置。
 - **运行控制台**：账号 combo 为全局数据源；添加多个配置后每个任务占一行，点击行查看该任务的代理、并发/限速/重试、实时统计、结果和日志；支持开始全部 / 停止全部 / 单任务启停。
 - **代理来源（任务级）**：只有三种方式：
   - **代理池已配置代理**：直接使用代理池，不显示协议输入框；
@@ -134,8 +135,8 @@ python -m obpy version
 - **配置列表**：合并了原「检测配置」和「配置编辑」，左侧显示全部配置，右侧提供：
   - 可视化编辑：请求、解析/解码、字段提取、断言、分类、变量、默认参数；
   - YAML/JSON 源码；
-  - 常用方法（含自定义 Python 方法）；
   - 新建 / 导入 / 保存 / 另存为 / **取消编辑** / 校验 / 删除。
+- **常用方法**：独立顶部页面，提供内置表达式参考、搜索、复制片段、自定义 Python 方法新增/编辑/删除；不再放在配置编辑标签页内。
 - **代理池**：文件 / URL / 粘贴导入；远程代理源可添加多条 URL 并逐行选择协议；获取后直接加入代理池使用，不自动检测；手动点击「检测全部」才检测；批量检测、出口 IP、可用性统计、导出。
 - **账号 Combo**：文件导入、粘贴导入、去重统计、预览。
 - **结果库**：按类型/关键词筛选，查看请求轨迹，导出 CSV/付费 TXT。
@@ -164,8 +165,9 @@ python -m obpy version
 
 - **请求**：新增一个 HTTP 请求；
 - **解析**：再选择「解码/解密步骤」或「字段提取」，添加到当前请求；
-- **断言**：为当前请求新增 if / result / stop 规则；
-- **常见方法**：打开方法面板，可新增自定义 Python 方法。
+- **断言**：为当前请求新增 if / result / stop 规则。
+
+常用方法已移到顶部「常用方法」页面，配置编辑器不再提供该标签页。
 
 ### 远程代理源
 
@@ -181,22 +183,55 @@ python -m obpy version
 
 ![远程代理源](docs/proxy_sources.png)
 
+### 常用方法
+
+顶部导航「常用方法」是独立页面，提供：
+
+- 内置方法搜索、分类和说明；
+- 复制 `${...}` 片段；
+- 自定义 Python 方法的新增、编辑、删除；
+- 自定义方法默认填入一个完整示例（import、哈希、Base64、JSON、参数和异常处理）。
+
+![常用方法页面](docs/methods.png)
+
 ### 自定义方法
 
-「常用方法」页点击「＋ 自定义方法」，填写名称、调用片段和 Python 脚本，例如：
+点击「＋ 自定义方法」会默认生成完整示例，包括名称、说明、调用片段和可运行脚本：
 
 ```python
-def run(value, prefix="X-"):
-    return prefix + str(value)
+import base64
+import hashlib
+import json
+import re
+
+
+def run(value, salt="scanacount", upper=True):
+    text = f"{value}:{salt}"
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    data = {"value": str(value), "digest": digest, "encoded": encoded}
+    result = json.dumps(data, ensure_ascii=False)
+    return result.upper() if upper else result
 ```
 
-保存到 `data/custom_methods.json`，注册为 `my_method`，随后可以在 URL、Body、断言里使用：
+- 支持 `import` 标准库和当前环境已安装/已打包的第三方库；
+- 脚本必须定义 `run(...)`；
+- 保存到 `data/custom_methods.json`，注册为模板函数 `name`；
+- 调用片段可写成 `${name(username)}`；
+- 脚本能访问网络和文件系统，不是安全沙箱；只添加你信任的代码。
 
-```text
-${my_method(username)}
-```
+![新增自定义方法默认示例](docs/custom_method_dialog.png)
 
-脚本运行在受限 builtins 环境中，但不是安全沙箱；只添加你信任的脚本。
+### 变量引用高亮
+
+配置源码、请求 URL/Body、断言原因/详情中的变量引用会高亮显示：
+
+- `${host}`、`${md5(password)}` 等表达式；
+- `{host}`、`{username}` 等简单变量简写。
+
+`${...}` 支持表达式；`{name}` 只做简单变量替换，不执行表达式。
+
+![变量高亮](docs/source_highlight.png)
 
 ## 配置 DSL 速览
 

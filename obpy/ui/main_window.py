@@ -21,6 +21,7 @@ from ..settings import AppSettings
 from .branding import make_icon, make_pixmap
 from .pages.combo_page import ComboPage
 from .pages.config_studio_page import ConfigStudioPage
+from .pages.methods_page import MethodsPage
 from .pages.proxy_page import ProxyPage
 from .pages.results_page import ResultsPage
 from .pages.run_page import RunPage
@@ -31,7 +32,8 @@ from .state import AppState
 class MainWindow(QMainWindow):
     NAV_ITEMS = [
         ("▶", "运行控制台", "运行检测、查看实时结果"),
-        ("☷", "配置列表", "配置管理、可视化编辑、源码与常用方法"),
+        ("☷", "配置列表", "配置管理、可视化编辑与源码"),
+        ("ƒ", "常用方法", "内置方法参考与自定义 Python 方法管理"),
         ("⇄", "代理池", "导入、检测与轮换代理"),
         ("☰", "账号 Combo", "导入 user:pass 账号文件"),
         ("▤", "结果库", "查询、导出与查看命中"),
@@ -104,12 +106,14 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.run_page = RunPage(self.state)
         self.studio_page = ConfigStudioPage(self.state)
+        self.methods_page = MethodsPage(self.state)
         self.proxy_page = ProxyPage(self.state)
         self.combo_page = ComboPage(self.state)
         self.results_page = ResultsPage(self.state)
         self.settings_page = SettingsPage(self.state)
-        for page in (self.run_page, self.studio_page, self.proxy_page,
-                     self.combo_page, self.results_page, self.settings_page):
+        for page in (self.run_page, self.studio_page, self.methods_page,
+                     self.proxy_page, self.combo_page, self.results_page,
+                     self.settings_page):
             self.stack.addWidget(page)
         outer.addWidget(self.stack, 1)
 

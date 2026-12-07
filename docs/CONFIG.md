@@ -292,18 +292,24 @@ classify:
 
 ## 10. 自定义方法
 
-桌面端「配置列表 → 常用方法」支持新增自定义 Python 方法：
+顶部导航「常用方法」页面支持新增自定义 Python 方法；新增时会默认填入一个完整示例：
 
 ```python
-def run(value, prefix="X-"):
-    return prefix + str(value)
+import hashlib
+import json
+
+
+def run(value, salt="scanacount"):
+    digest = hashlib.sha256(f"{value}:{salt}".encode("utf-8")).hexdigest()
+    return json.dumps({"value": str(value), "digest": digest}, ensure_ascii=False)
 ```
 
 - 名称必须是合法标识符，不能与内置方法（`md5`、`base64_encode` 等）重名；
 - 脚本必须定义 `run(...)`；
+- 支持 `import` 标准库和已安装/已打包的第三方库；
 - 保存到 `data/custom_methods.json`，并注册为模板函数 `name`；
 - 调用片段默认 `${name()}`，可在方法编辑器中改成 `${name(username, 'P-')}`；
-- 可用模块：`re`、`json`、`base64`、`hashlib`、`hmac`、`math`、`random`、`string`、`time`、`datetime`、`secrets`、`urllib_parse`、`crypto`。
+- 也可直接使用预置模块：`re`、`json`、`base64`、`hashlib`、`hmac`、`math`、`random`、`string`、`time`、`datetime`、`secrets`、`urllib_parse`、`crypto`。
 
 示例配置：
 
@@ -316,8 +322,9 @@ requests:
     url: "https://example.com/api/${my_upper(username)}"
 ```
 
-> 自定义方法会在程序内执行 Python 代码。这里的受限 builtins 不是安全沙箱；
-> 只添加和运行你自己信任的脚本，不要导入来源不明的 `custom_methods.json`。
+> 自定义方法会在程序内执行 Python 代码，支持 import 后可访问网络和文件系统；
+> 它不是安全沙箱，只添加和运行你自己信任的脚本，不要导入来源不明的 `custom_methods.json`。
+> 模板表达式本身仍禁止 `import`，这里的 import 仅限自定义方法脚本。
 
 ## 11. 与 OpenBullet 的差异
 

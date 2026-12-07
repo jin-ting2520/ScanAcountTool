@@ -11,7 +11,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from obpy.core.custom_methods import CustomMethodStore  # noqa: E402
 from obpy.settings import AppSettings  # noqa: E402
+from obpy.ui.custom_method_dialog import CustomMethodDialog  # noqa: E402
 from obpy.ui.main_window import MainWindow  # noqa: E402
 
 
@@ -22,9 +24,18 @@ def test_main_window_builds():
         settings.db_path = os.path.join(tmp, "gui.db")
         window = MainWindow(settings)
         try:
-            assert window.stack.count() == 6
-            assert len(window.nav_buttons) == 6
+            assert window.stack.count() == 7
+            assert len(window.nav_buttons) == 7
             assert "配置列表" in window.nav_buttons[1].text()
+            assert "常用方法" in window.nav_buttons[2].text()
+            assert window.methods_page.palette.allow_insert is False
+            dialog = CustomMethodDialog(
+                CustomMethodStore(os.path.join(tmp, "custom_methods.json")),
+                parent=window,
+            )
+            assert dialog.name_edit.text().startswith("example_digest")
+            assert "import hashlib" in dialog.code_edit.toPlainText()
+            dialog.close()
             for index in range(window.stack.count()):
                 window.switch_page(index)
                 app.processEvents()

@@ -43,8 +43,10 @@
 | `obpy/core/custom_methods.py` | 自定义 Python 方法持久化、执行与模板注册 |
 | `obpy/ui/config_dialogs.py` | 解析步骤、提取规则、断言/分类弹窗 |
 | `obpy/ui/request_editor.py` | 单请求可视化编辑（URL/Body/Headers/解析/断言） |
-| `obpy/ui/methods_palette.py` | 常用方法片段面板 + 自定义方法管理 |
-| `obpy/ui/custom_method_dialog.py` | 自定义方法脚本编辑与测试 |
+| `obpy/ui/methods_palette.py` | 常用方法片段面板 + 自定义方法管理（支持独立页面模式） |
+| `obpy/ui/custom_method_dialog.py` | 自定义方法脚本编辑与测试，新增时预填完整示例 |
+| `obpy/ui/highlighters.py` | `${...}` / `{name}` 变量引用高亮 |
+| `obpy/ui/pages/methods_page.py` | 顶部导航的常用方法页面 |
 | `obpy/ui/module_picker.py` | 新增模块选择（请求/解析/断言/常见方法） |
 | `obpy/ui/pages/run_page.py` | 多配置任务列表、任务级设置、实时统计/结果/日志 |
 | `obpy/ui/pages/config_studio_page.py` | 配置列表：列表/表单/源码/模块化新增/取消编辑 |
@@ -122,7 +124,7 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - `RunnerThread` 内创建 asyncio loop；引擎回调直接 `Signal.emit`，Qt 自动排队到 GUI 线程。
 - `stop/pause/resume` 由 GUI 调 `loop.call_soon_threadsafe(engine.request_*)`。
 - 关闭窗口时先停止并等待线程，再关闭 `ResultStore`。
-- 主窗口使用顶部导航栏（运行控制台/配置列表/代理池/账号/结果库/设置），内容区为 `QStackedWidget`。
+- 主窗口使用顶部导航栏（运行控制台/配置列表/常用方法/代理池/账号/结果库/设置），内容区为 `QStackedWidget`。
 
 ## 7. 性能取舍
 
@@ -154,28 +156,36 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 
 1. **全部配置**：左侧列表展示 `configs/` 下所有 YAML/JSON，支持搜索、新建、导入、删除；
 2. **可视化编辑**：基础信息、默认参数、共享/账号变量、请求列表 + 单请求编辑器、分类规则；
-3. **源码 / 常用方法**：YAML/JSON 源码可直接编辑并应用；常用方法面板可把 `${md5(password)}`、
-   `${des_decrypt(...)}`、JSON 路径、断言条件等片段插入最近编辑的输入框。
+3. **源码**：YAML/JSON 源码可直接编辑并应用；`${...}` / `{name}` 变量引用高亮。
 
 辅助操作：
 
-- 请求列表的「＋ 新增模块」弹出请求 / 解析 / 断言 / 常见方法四类模块；
+- 请求列表的「＋ 新增模块」弹出请求 / 解析 / 断言三类模块；
 - 「解析」再细分解码步骤与字段提取；
-- 「取消编辑」丢弃未保存修改并从磁盘重新加载；
-- 「常用方法」支持用 Python 编写 `run(...)` 并保存为 `${name(...)}` 表达式。
+- 「取消编辑」丢弃未保存修改并从磁盘重新加载。
+
+常用方法已独立为顶部导航页面，不再放在配置编辑标签页中。
 
 `ConfigDocument` 保留原始 dict（包括未知字段），可视化编辑只更新已知键；保存前统一
 `normalize_config_data()` + `config_from_dict()` 校验，因此手写配置和可视化编辑不会互相破坏。
 `assertions`/`checks`、`parsing`/`extract`、`classification`/`classify` 等别名在加载时归一化，
 这也让老配置和不同习惯的配置都能进入同一个表单。
 
-## 10. 打包
+## 10. 常用方法与变量高亮
+
+- 「常用方法」是顶部导航独立页面，内置方法用于搜索/复制片段，自定义方法在页面内增删改；
+- 新增自定义方法默认填入完整示例（import、哈希、Base64、JSON、参数、异常）；
+- 自定义方法支持 `import` 标准库/已安装模块；脚本可访问网络/文件系统，不是安全沙箱；
+- 配置源码、请求 URL/Body、断言原因/详情使用 `TemplateHighlighter` 高亮 `${...}` 与 `{name}`；
+- `${...}` 支持表达式；`{name}` 仅做简单变量替换。
+
+## 11. 打包
 
 `OpenBulletPy.spec` 使用 PyInstaller 生成单文件无控制台 `dist/OpenBulletPy.exe`。
 `obpy/paths.py` 在 `sys.frozen` 时把 `APP_ROOT` 指向 exe 所在目录，数据/配置写在 exe 同级，
 首次启动会把 `_MEIPASS` 中内置的 `configs/` 示例复制到外部目录。`--smoke-test` 用于打包后自检。
 
-## 11. 限制与后续方向
+## 12. 限制与后续方向
 
 - 不解析 OpenBullet `.loli` 配置，需要手工迁移为 YAML。
 - 没有浏览器自动化/验证码识别；纯 HTTP 接口检测。
