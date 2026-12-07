@@ -142,10 +142,21 @@ class CheckEngine:
         )
         self._stop_event: asyncio.Event | None = None
         self._pause_event: asyncio.Event | None = None
+        self._worker_tasks: list[asyncio.Task[Any]] = []
         self._stop_reason = ""
         self._running = False
         self._finished = False
         self._started_monotonic = 0.0
+
+    def _proxy_start_label(self) -> str:
+        if not self.settings.use_proxy:
+            return "，直连"
+        parts: list[str] = []
+        if self.proxies:
+            parts.append(f"代理 {len(self.proxies)} 个")
+        if self.proxy_sources:
+            parts.append(f"代理源 {len(self.proxy_sources)} 个（按需获取）")
+        return "，" + " + ".join(parts) if parts else "，代理 0"
 
     # ---------- 生命周期控制（可从其他线程经 loop.call_soon_threadsafe 调用） ----------
 
@@ -155,6 +166,10 @@ class CheckEngine:
             self._stop_event.set()
         if self._pause_event is not None:
             self._pause_event.set()
+        # 立即取消 worker，避免停止按钮被 20 秒网络超时拖住。
+        for task in self._worker_tasks:
+            if not task.done():
+                task.cancel()
 
     def request_pause(self) -> None:
         if self._pause_event is not None:
@@ -177,20 +192,21 @@ class CheckEngine:
     # ---------- 主流程 ----------
 
     async def run(self) -> dict[str, Any]:
-        if not self.combos:
-            raise EngineError("没有可检测的账号")
+        if not self.combos:            raise EngineError("没有可检测的账号")
         if self.settings.use_proxy and not self.proxies and not self.proxy_sources:
             raise EngineError("已启用代理，但代理列表和代理 URL 都为空")
 
         self._running = True
         self._started_monotonic = time.monotonic()
         self._stop_event = asyncio.Event()
+        if self._stop_reason:
+            self._stop_event.set()
         self._pause_event = asyncio.Event()
         self._pause_event.set()
         self.stats.started_at = time.time()
 
         self._log(f"开始运行：配置「{self.config.name}」，账号 {len(self.combos)}，并发 {self.settings.concurrency}"
-                  + (f"，代理 {len(self.proxies)}" if self.settings.use_proxy else "，直连"))
+                  + self._proxy_start_label())
         if self.storage:
             try:
                 self.storage.record_run_start(self.run_id, self.config.name, self.config.sha256,
@@ -211,14 +227,15 @@ class CheckEngine:
             asyncio.create_task(self._worker(index, queue, shared, limiter), name=f"obpy-worker-{index}")
             for index in range(worker_count)
         ]
+        self._worker_tasks = workers
         monitor = asyncio.create_task(self._monitor(), name="obpy-stats")
 
         try:
-            await asyncio.gather(*workers)
+            await asyncio.gather(*workers, return_exceptions=True)
         except asyncio.CancelledError:
             self.request_stop("cancelled")
-            raise
         finally:
+            self._worker_tasks = []
             monitor.cancel()
             try:
                 await monitor
@@ -253,6 +270,8 @@ class CheckEngine:
                     break
                 combo = await queue.get()
                 if combo is None:
+                    break
+                if self._stop_event is not None and self._stop_event.is_set():
                     break
                 try:
                     result, used_proxy = await self._check_combo(combo, shared, limiter,
@@ -325,8 +344,11 @@ class CheckEngine:
                     if proxy is None:
                         if self._stop_event is not None and self._stop_event.is_set():
                             break
+                        reason = "所有代理都在冷却或不可用"
+                        if self.pool.last_fetch_error:
+                            reason += f"；代理源错误：{self.pool.last_fetch_error}"
                         last_result = self._make_result(combo, "retry", "无可用代理",
-                                                        "所有代理都在冷却或不可用", proxy=None,
+                                                        reason, proxy=None,
                                                         error_kind="proxy")
                         continue
                     proxy_acquired = True

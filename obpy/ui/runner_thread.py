@@ -74,6 +74,9 @@ class RunnerThread(QThread):
                 proxy_sources=self.proxy_sources,
             )
             self.run_started.emit(self.engine.run_id)
+            if self._pending_stop:
+                self._pending_stop = False
+                self.engine.request_stop("manual")
             summary = self._loop.run_until_complete(self.engine.run())
             try:
                 self.storage.flush(timeout=10.0)

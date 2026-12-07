@@ -5,6 +5,7 @@ import hashlib
 import pytest
 
 from obpy.core import crypto
+from obpy.core.checkpoints import CheckpointStore, checkpoint_key, combo_hash
 from obpy.core.models import Combo, Proxy
 from obpy.core.proxies import ProxyPool, parse_proxy_lines
 from obpy.core.transforms import apply_chain
@@ -150,3 +151,18 @@ def test_combo_parse():
     assert combo.password == "pa:ss:word"
     assert Combo.parse_line("# comment") is None
     assert Combo.parse_line("no-colon") is None
+
+
+def test_checkpoint_resume_and_error_retry(tmp_path):
+    store = CheckpointStore(tmp_path / "checkpoints")
+    key = checkpoint_key("config.yaml", "cfg-sha", "combo.txt")
+    paid = Combo("paid@test", "pass")
+    failed = Combo("failed@test", "pass")
+    store.add(key, paid, "paid")
+    store.add(key, failed, "error")
+    done = store.done(key)
+    assert combo_hash(paid) in done
+    assert combo_hash(failed) not in done
+    assert store.count(key) == 1
+    store.clear(key)
+    assert store.done(key) == set()

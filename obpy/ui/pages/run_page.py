@@ -39,6 +39,12 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.combos import load_combos
+from ...core.checkpoints import (
+    DONE_STATUSES,
+    CheckpointStore,
+    checkpoint_key,
+    combo_hash,
+)
 from ...core.config import ConfigError, load_config
 from ...core.engine import EngineSettings
 from ...core.models import Combo, Proxy
@@ -90,6 +96,12 @@ class RunTask:
     combos: list[Combo] = field(default_factory=list)
     combo_stats: dict[str, Any] = field(default_factory=dict)
     combo_count: int = 0
+    config_sha: str = ""
+    resume_enabled: bool = True
+    checkpoint_key: str = ""
+    checkpoint_hashes: set[str] = field(default_factory=set)
+    checkpoint_done: int = 0
+    checkpoint_skipped: int = 0
     status: str = "待运行"
     stats: dict[str, Any] = field(default_factory=dict)
     results: list[dict[str, Any]] = field(default_factory=list)
@@ -271,6 +283,7 @@ class RunPage(QWidget):
         self.tasks: list[RunTask] = []
         self.current_task: RunTask | None = None
         self._detail_loading = False
+        self.checkpoints = CheckpointStore(DATA_DIR / "checkpoints")
         self._build_ui()
         self.state.configs_changed.connect(self._on_configs_changed)
         self._update_task_count()
@@ -423,6 +436,27 @@ class RunPage(QWidget):
         combo_hint.setWordWrap(True)
         combo_layout.addWidget(combo_hint, 2, 0, 1, 3)
         settings_layout.addWidget(combo_group)
+
+        checkpoint_group = QGroupBox("断点续跑")
+        checkpoint_layout = QGridLayout(checkpoint_group)
+        checkpoint_layout.setHorizontalSpacing(6)
+        checkpoint_layout.setVerticalSpacing(6)
+        self.resume_check = QCheckBox("跳过已完成账号（按配置 + combo 文件记录）")
+        self.resume_check.setChecked(True)
+        self.resume_check.toggled.connect(self._on_resume_toggled)
+        self.checkpoint_label = QLabel("暂无断点记录")
+        self.checkpoint_label.setObjectName("Tiny")
+        self.clear_checkpoint_btn = QPushButton("清除断点")
+        self.clear_checkpoint_btn.setObjectName("GhostButton")
+        self.clear_checkpoint_btn.clicked.connect(self._clear_checkpoint)
+        checkpoint_layout.addWidget(self.resume_check, 0, 0, 1, 2)
+        checkpoint_layout.addWidget(self.checkpoint_label, 1, 0)
+        checkpoint_layout.addWidget(self.clear_checkpoint_btn, 1, 1)
+        checkpoint_hint = QLabel("超时/代理错误不会记为完成；停止或程序退出后可继续处理剩余账号。")
+        checkpoint_hint.setObjectName("Tiny")
+        checkpoint_hint.setWordWrap(True)
+        checkpoint_layout.addWidget(checkpoint_hint, 2, 0, 1, 2)
+        settings_layout.addWidget(checkpoint_group)
 
         proxy_group = QGroupBox("代理")
         proxy_layout = QGridLayout(proxy_group)
@@ -648,6 +682,7 @@ class RunPage(QWidget):
             task.combo_stats = {}
             task.combo_count = 0
             self.combo_count_label.setText("未加载账号，点击「加载」")
+            self._refresh_checkpoint_view(task)
         self.task_model.update_task(task)
 
     def _load_task_combos(self, task: RunTask, path: str, notify: bool = True) -> bool:
@@ -681,6 +716,8 @@ class RunPage(QWidget):
             finally:
                 self._detail_loading = False
         self.task_model.update_task(task)
+        if self.current_task is task:
+            self._refresh_checkpoint_view(task)
         return True
 
     def _ensure_task_combos(self, task: RunTask, notify: bool = True) -> bool:
@@ -694,6 +731,63 @@ class RunPage(QWidget):
         if task.combos:
             return True
         return self._load_task_combos(task, path, notify=notify)
+
+    # ------------------------------------------------------------------ 断点续跑
+
+    def _refresh_checkpoint_view(self, task: RunTask) -> None:
+        key = ""
+        if task.combo_path.strip() and task.config_sha:
+            key = checkpoint_key(task.config_path, task.config_sha, task.combo_path)
+        task.checkpoint_key = key
+        done = self.checkpoints.done(key) if key else set()
+        task.checkpoint_hashes = done
+        task.checkpoint_done = len(done)
+        self.checkpoint_label.setText(
+            f"已有 {len(done)} 个完成账号；本次将跳过这些账号" if done else "暂无断点记录"
+        )
+        self.clear_checkpoint_btn.setEnabled(bool(done) and not task.running)
+
+    def _on_resume_toggled(self, checked: bool) -> None:
+        if self._detail_loading or self.current_task is None:
+            return
+        self.current_task.resume_enabled = bool(checked)
+
+    def _clear_checkpoint(self) -> None:
+        task = self.current_task
+        if task is None:
+            return
+        if task.running:
+            QMessageBox.information(self, "任务运行中", "请先停止当前任务再清除断点。")
+            return
+        if not task.checkpoint_key:
+            self._refresh_checkpoint_view(task)
+        if not task.checkpoint_key:
+            return
+        answer = QMessageBox.question(
+            self, "清除断点", "清除当前配置和 combo 文件的已完成记录？下次会重新检测全部账号。"
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.checkpoints.clear(task.checkpoint_key)
+        task.checkpoint_hashes = set()
+        task.checkpoint_done = 0
+        task.checkpoint_skipped = 0
+        self.checkpoint_label.setText("暂无断点记录")
+        self.clear_checkpoint_btn.setEnabled(False)
+
+    def _prepare_run_combos(self, task: RunTask, config) -> list[Combo]:
+        task.config_sha = config.sha256
+        key = checkpoint_key(task.config_path, task.config_sha, task.combo_path)
+        task.checkpoint_key = key
+        done = self.checkpoints.done(key)
+        task.checkpoint_hashes = done
+        task.checkpoint_done = len(done)
+        if not task.resume_enabled:
+            task.checkpoint_skipped = 0
+            return list(task.combos)
+        remaining = [combo for combo in task.combos if combo_hash(combo) not in done]
+        task.checkpoint_skipped = len(task.combos) - len(remaining)
+        return remaining
 
     def _on_configs_changed(self) -> None:
         # 配置文件更新后不自动重载运行中的任务；刷新任务的配置名。
@@ -757,6 +851,7 @@ class RunPage(QWidget):
         return RunTask(
             config_path=str(path),
             config_name=config.name,
+            config_sha=config.sha256,
             settings=settings,
             proxy_mode="pool",
             proxy_urls={"http": "", "socks4": "", "socks5": ""},
@@ -817,6 +912,8 @@ class RunPage(QWidget):
             self.task_path_label.setText(task.config_path)
             self.combo_path_edit.setText(task.combo_path)
             self.combo_path_edit.setCursorPosition(0)
+            self.resume_check.setChecked(task.resume_enabled)
+            self._refresh_checkpoint_view(task)
             if task.combos:
                 stats = task.combo_stats or {}
                 self.combo_count_label.setText(
@@ -858,6 +955,8 @@ class RunPage(QWidget):
             self.task_path_label.setText("—")
             self.combo_path_edit.setText("")
             self.combo_count_label.setText("未加载账号")
+            self.checkpoint_label.setText("暂无断点记录")
+            self.resume_check.setChecked(True)
             self.proxy_status.setText("—")
             self.result_model.clear()
             self.log_view.clear()
@@ -872,6 +971,7 @@ class RunPage(QWidget):
     def _set_detail_enabled(self, enabled: bool) -> None:
         widgets = [self.proxy_mode_combo,
                    self.combo_path_edit, self.combo_browse_btn, self.combo_load_btn,
+                   self.resume_check, self.clear_checkpoint_btn,
                    self.concurrency_spin, self.strategy_combo, self.retries_spin,
                    self.rate_spin, self.delay_min_spin, self.delay_max_spin,
                    self.save_invalid_check, self.stop_on_hit_check,
@@ -999,25 +1099,41 @@ class RunPage(QWidget):
         if task.running:
             return
         config = load_config(task.config_path)
+        run_combos = self._prepare_run_combos(task, config)
+        if not run_combos:
+            task.status = "已完成"
+            task.error = ""
+            task.logs.append("断点续跑：该配置与 combo 文件的账号已全部完成")
+            self.task_model.update_task(task)
+            if self.current_task is task:
+                self._refresh_checkpoint_view(task)
+                self._update_task_buttons(task)
+                self.detail_status.setText("全部账号已完成（可清除断点后重跑）")
+            return
         proxies, proxy_sources, fetch_each = self._resolve_proxies(task)
         task.settings.use_proxy = True
         task.proxies = list(proxies)
         task.status = "运行中"
         task.error = ""
-        task.stats = {}
+        task.stats = {"total": len(run_combos)}
         task.results.clear()
         task.run_id = uuid.uuid4().hex
+        if task.checkpoint_skipped:
+            task.logs.append(
+                f"断点续跑：跳过 {task.checkpoint_skipped} 个已完成账号，本次运行 {len(run_combos)} 个"
+            )
         task.logs.append(
-            f"开始运行 {task.config_name} · 账号 {len(task.combos)} · "
+            f"开始运行 {task.config_name} · 账号 {len(run_combos)} · "
             f"代理 {task.proxy_label()} · 并发 {task.settings.concurrency}"
         )
         self._update_task_count()
         self.task_model.update_task(task)
         if self.current_task is task:
             self.result_model.clear()
+            self._refresh_checkpoint_view(task)
         runner = RunnerThread(
             config,
-            list(task.combos),
+            list(run_combos),
             list(proxies),
             task.settings,
             self.state.storage,
@@ -1090,6 +1206,8 @@ class RunPage(QWidget):
             task.runner.stop()
             self.task_model.update_task(task)
             self._update_task_buttons(task)
+            self.detail_status.setText("正在停止，等待当前请求结束…")
+            self._update_detail_badge(task)
 
     def stop_all(self, wait: bool = False) -> None:
         for task in self.tasks:
@@ -1099,6 +1217,9 @@ class RunPage(QWidget):
                 self.task_model.update_task(task)
                 if wait:
                     task.runner.wait(3000)
+        if self.current_task is not None:
+            self._update_task_buttons(self.current_task)
+            self.detail_status.setText("正在停止，等待当前请求结束…")
         self._update_task_count()
 
     def toggle_pause_current(self) -> None:
@@ -1142,6 +1263,17 @@ class RunPage(QWidget):
         task.results.insert(0, data)
         if len(task.results) > 2000:
             task.results.pop()
+        status = str(data.get("status") or "")
+        if task.checkpoint_key and status in DONE_STATUSES:
+            combo = Combo(str(data.get("username") or ""), str(data.get("password") or ""))
+            digest = combo_hash(combo)
+            if digest not in task.checkpoint_hashes:
+                self.checkpoints.add(task.checkpoint_key, combo, status)
+                task.checkpoint_hashes.add(digest)
+                task.checkpoint_done = len(task.checkpoint_hashes)
+                if self.current_task is task:
+                    self.checkpoint_label.setText(f"已有 {task.checkpoint_done} 个完成账号")
+                    self.clear_checkpoint_btn.setEnabled(not task.running)
         if self.current_task is task:
             self.result_model.add_result(data)
         self.task_model.update_task(task)
@@ -1197,15 +1329,18 @@ class RunPage(QWidget):
             task.status = "已停止" if stopped or not done else "已完成"
         self.task_model.update_task(task)
         if self.current_task is task:
+            self._refresh_checkpoint_view(task)
             self._update_task_buttons(task)
             self.detail_status.setText(task.status)
         self._update_task_count()
 
     def _update_task_buttons(self, task: RunTask) -> None:
         running = task.running
-        self.task_start_btn.setEnabled(not running)
-        self.task_pause_btn.setEnabled(running)
-        self.task_stop_btn.setEnabled(running)
+        stopping = task.status == "停止中"
+        self.task_start_btn.setEnabled(not running and not stopping)
+        self.task_pause_btn.setEnabled(running and not stopping)
+        self.task_stop_btn.setEnabled(running and not stopping)
+        self.task_stop_btn.setText("停止中…" if stopping else "■ 停止")
         if not running:
             self.task_pause_btn.setText("⏸ 暂停")
 
