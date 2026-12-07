@@ -43,6 +43,16 @@ def test_main_window_builds():
             window.run_page._open_task_detail(window.run_page.task_model.index(0, 0))
             app.processEvents()
             assert window.run_page.view_stack.currentWidget() is window.run_page.detail_page
+            task = window.run_page.tasks[0]
+            window.run_page.proxy_default_edit.setText("http://default-proxy.invalid/get")
+            window.run_page.proxy_file_edit.setText("C:/proxies.txt")
+            window.run_page.proxy_url_list_edit.setText("http://list.invalid/proxies")
+            window.run_page.proxy_url_api_edit.setText("http://api.invalid/get")
+            app.processEvents()
+            assert task.proxy_urls["default"] == "http://default-proxy.invalid/get"
+            assert task.proxy_urls["file"] == "C:/proxies.txt"
+            assert task.proxy_urls["url_list"] == "http://list.invalid/proxies"
+            assert task.proxy_urls["url_api"] == "http://api.invalid/get"
         finally:
             window.close()
             app.processEvents()

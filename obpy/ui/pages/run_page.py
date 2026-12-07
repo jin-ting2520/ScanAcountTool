@@ -75,7 +75,9 @@ class RunTask:
     config_name: str
     settings: EngineSettings
     proxy_mode: str = "none"
-    proxy_source: str = ""
+    proxy_urls: dict[str, str] = field(
+        default_factory=lambda: {"default": "", "file": "", "url_list": "", "url_api": ""}
+    )
     proxies: list[Proxy] = field(default_factory=list)
     status: str = "待运行"
     stats: dict[str, Any] = field(default_factory=dict)
@@ -85,6 +87,18 @@ class RunTask:
     run_id: str = ""
     error: str = ""
     combo_count: int = 0
+
+    def __post_init__(self) -> None:
+        for key in ("default", "file", "url_list", "url_api"):
+            self.proxy_urls.setdefault(key, "")
+
+    @property
+    def proxy_source(self) -> str:
+        return self.proxy_urls.get(self.proxy_mode, "")
+
+    @proxy_source.setter
+    def proxy_source(self, value: str) -> None:
+        self.proxy_urls[self.proxy_mode] = str(value or "")
 
     @property
     def running(self) -> bool:
@@ -100,7 +114,7 @@ class RunTask:
     def proxy_label(self) -> str:
         if self.proxy_mode == "none":
             return "直连"
-        source = self.proxy_source.strip()
+        source = self.proxy_urls.get(self.proxy_mode, "").strip()
         if self.proxy_mode == "default":
             return "默认 URL" + (f" · {_short_url(source)}" if source else "")
         if self.proxy_mode == "file":
@@ -413,31 +427,54 @@ class RunPage(QWidget):
         for label, value in PROXY_MODES:
             self.proxy_mode_combo.addItem(label, value)
         self.proxy_mode_combo.currentIndexChanged.connect(self._on_proxy_mode_changed)
-        self.proxy_source_edit = QLineEdit()
-        self.proxy_source_edit.textChanged.connect(self._on_proxy_source_changed)
+        self.proxy_default_edit = QLineEdit()
+        self.proxy_default_edit.setPlaceholderText("留空则使用代理池页面的默认 URL")
+        self.proxy_file_edit = QLineEdit()
+        self.proxy_file_edit.setPlaceholderText("代理文件路径")
+        self.proxy_url_list_edit = QLineEdit()
+        self.proxy_url_list_edit.setPlaceholderText("一次性导入的代理 URL 列表地址")
+        self.proxy_url_api_edit = QLineEdit()
+        self.proxy_url_api_edit.setPlaceholderText("每个账号运行时请求的动态代理 URL")
+        for edit, mode in (
+            (self.proxy_default_edit, "default"),
+            (self.proxy_file_edit, "file"),
+            (self.proxy_url_list_edit, "url_list"),
+            (self.proxy_url_api_edit, "url_api"),
+        ):
+            edit.textChanged.connect(lambda text, m=mode: self._on_proxy_url_changed(m, text))
         self.proxy_browse_btn = QPushButton("文件…")
         self.proxy_browse_btn.setObjectName("GhostButton")
         self.proxy_browse_btn.clicked.connect(self._browse_proxy_source)
-        self.proxy_default_btn = QPushButton("使用默认 URL")
+        self.proxy_default_btn = QPushButton("填入代理池默认")
         self.proxy_default_btn.setObjectName("GhostButton")
         self.proxy_default_btn.clicked.connect(self._use_default_proxy_url)
-        self.proxy_test_btn = QPushButton("测试/加载")
+        self.proxy_test_btn = QPushButton("测试当前方式")
         self.proxy_test_btn.setObjectName("GhostButton")
         self.proxy_test_btn.clicked.connect(self._test_proxy_source)
         proxy_layout.addWidget(QLabel("方式"), 0, 0)
         proxy_layout.addWidget(self.proxy_mode_combo, 0, 1, 1, 3)
-        proxy_layout.addWidget(QLabel("来源"), 1, 0)
-        proxy_layout.addWidget(self.proxy_source_edit, 1, 1, 1, 3)
+        proxy_layout.addWidget(QLabel("默认 URL"), 1, 0)
+        proxy_layout.addWidget(self.proxy_default_edit, 1, 1, 1, 3)
+        proxy_layout.addWidget(QLabel("代理文件"), 2, 0)
+        proxy_layout.addWidget(self.proxy_file_edit, 2, 1, 1, 2)
+        proxy_layout.addWidget(self.proxy_browse_btn, 2, 3)
+        proxy_layout.addWidget(QLabel("列表 URL"), 3, 0)
+        proxy_layout.addWidget(self.proxy_url_list_edit, 3, 1, 1, 3)
+        proxy_layout.addWidget(QLabel("动态 URL"), 4, 0)
+        proxy_layout.addWidget(self.proxy_url_api_edit, 4, 1, 1, 3)
         row = QHBoxLayout()
-        row.addWidget(self.proxy_browse_btn)
         row.addWidget(self.proxy_default_btn)
         row.addWidget(self.proxy_test_btn)
         row.addStretch(1)
-        proxy_layout.addLayout(row, 2, 1, 1, 3)
+        proxy_layout.addLayout(row, 5, 1, 1, 3)
+        proxy_hint = QLabel("每种方式独立保存 URL；URL 的 http:// / socks4:// / socks5:// 决定代理协议。")
+        proxy_hint.setObjectName("Tiny")
+        proxy_hint.setWordWrap(True)
+        proxy_layout.addWidget(proxy_hint, 6, 0, 1, 4)
         self.proxy_status = QLabel("直连")
         self.proxy_status.setObjectName("Tiny")
         self.proxy_status.setWordWrap(True)
-        proxy_layout.addWidget(self.proxy_status, 3, 0, 1, 4)
+        proxy_layout.addWidget(self.proxy_status, 7, 0, 1, 4)
         settings_layout.addWidget(proxy_group)
 
         settings_group = QGroupBox("运行参数")
@@ -703,6 +740,12 @@ class RunPage(QWidget):
             config_name=config.name,
             settings=settings,
             proxy_mode="default" if self.settings.default_proxy_url.strip() else "none",
+            proxy_urls={
+                "default": self.settings.default_proxy_url.strip(),
+                "file": "",
+                "url_list": "",
+                "url_api": "",
+            },
             combo_count=len(self.state.combos),
         )
 
@@ -756,7 +799,10 @@ class RunPage(QWidget):
             self.task_path_label.setText(task.config_path)
             mode_index = self.proxy_mode_combo.findData(task.proxy_mode)
             self.proxy_mode_combo.setCurrentIndex(max(0, mode_index))
-            self.proxy_source_edit.setText(task.proxy_source)
+            self.proxy_default_edit.setText(task.proxy_urls.get("default", ""))
+            self.proxy_file_edit.setText(task.proxy_urls.get("file", ""))
+            self.proxy_url_list_edit.setText(task.proxy_urls.get("url_list", ""))
+            self.proxy_url_api_edit.setText(task.proxy_urls.get("url_api", ""))
             self.concurrency_spin.setValue(task.settings.concurrency)
             strategy_index = self.strategy_combo.findData(task.settings.proxy_strategy)
             self.strategy_combo.setCurrentIndex(max(0, strategy_index))
@@ -794,12 +840,13 @@ class RunPage(QWidget):
             self._detail_loading = False
 
     def _set_detail_enabled(self, enabled: bool) -> None:
-        for widget in (self.proxy_mode_combo, self.proxy_source_edit, self.proxy_browse_btn,
-                       self.proxy_default_btn, self.proxy_test_btn, self.concurrency_spin,
-                       self.strategy_combo, self.retries_spin, self.rate_spin,
-                       self.delay_min_spin, self.delay_max_spin, self.save_invalid_check,
-                       self.stop_on_hit_check, self.task_start_btn, self.task_pause_btn,
-                       self.task_stop_btn):
+        for widget in (self.proxy_mode_combo, self.proxy_default_edit, self.proxy_file_edit,
+                       self.proxy_url_list_edit, self.proxy_url_api_edit,
+                       self.proxy_browse_btn, self.proxy_default_btn, self.proxy_test_btn,
+                       self.concurrency_spin, self.strategy_combo, self.retries_spin,
+                       self.rate_spin, self.delay_min_spin, self.delay_max_spin,
+                       self.save_invalid_check, self.stop_on_hit_check,
+                       self.task_start_btn, self.task_pause_btn, self.task_stop_btn):
             widget.setEnabled(enabled)
 
     def _on_detail_changed(self, *_args) -> None:
@@ -827,39 +874,35 @@ class RunPage(QWidget):
         self.task_model.update_task(task)
 
     def _refresh_proxy_controls(self, task: RunTask) -> None:
-        is_file = task.proxy_mode == "file"
-        is_none = task.proxy_mode == "none"
-        self.proxy_browse_btn.setEnabled(is_file)
-        self.proxy_source_edit.setEnabled(not is_none)
-        self.proxy_test_btn.setEnabled(not is_none)
-        self.proxy_default_btn.setEnabled(task.proxy_mode in ("default", "url_api"))
-        placeholders = {
-            "default": "留空使用代理池页面的默认 URL",
-            "file": "代理文件路径",
-            "url_list": "http(s)://... 返回文本或 JSON 代理列表",
-            "url_api": "http(s)://... 每个账号运行时直接请求该 URL",
-        }
-        self.proxy_source_edit.setPlaceholderText(placeholders.get(task.proxy_mode, ""))
-        self.proxy_status.setText(self._proxy_hint(task))
+        self.proxy_browse_btn.setEnabled(True)
+        self.proxy_default_btn.setEnabled(True)
+        self.proxy_test_btn.setEnabled(task.proxy_mode != "none")
+        self.proxy_status.setText(
+            "直连（未启用代理）" if task.proxy_mode == "none"
+            else f"当前使用：{self._proxy_hint(task)}"
+        )
 
     def _proxy_hint(self, task: RunTask) -> str:
+        source = task.proxy_urls.get(task.proxy_mode, "").strip()
         if task.proxy_mode == "none":
             return "直连（未启用代理）"
         if task.proxy_mode == "default":
-            url = task.proxy_source or self.settings.default_proxy_url
-            return f"默认代理 URL：{url}" if url else "尚未设置默认代理 URL（代理池页面可设置）"
+            url = source or self.settings.default_proxy_url
+            return f"默认代理 URL：{url}" if url else "默认 URL 为空（代理池页面可设置）"
         if task.proxy_mode == "file":
-            return f"文件：{task.proxy_source or '未选择'}"
+            return f"代理文件：{source or '未选择'}"
         if task.proxy_mode == "url_list":
-            return f"URL 列表：{task.proxy_source or '未填写'}"
-        return f"动态 URL：{task.proxy_source or '未填写'}"
+            return f"URL 列表：{source or '未填写'}"
+        return f"动态 URL：{source or '未填写'}"
 
-    def _on_proxy_source_changed(self, text: str) -> None:
+    def _on_proxy_url_changed(self, mode: str, text: str) -> None:
         if self._detail_loading or self.current_task is None:
             return
-        self.current_task.proxy_source = text.strip()
-        self.proxy_status.setText(self._proxy_hint(self.current_task))
-        self.task_model.update_task(self.current_task)
+        task = self.current_task
+        task.proxy_urls[mode] = text.strip()
+        if task.proxy_mode == mode:
+            self.proxy_status.setText(f"当前使用：{self._proxy_hint(task)}")
+            self.task_model.update_task(task)
 
     def _browse_proxy_source(self) -> None:
         if self.current_task is None:
@@ -867,7 +910,8 @@ class RunPage(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "选择代理文件", str(DATA_DIR),
                                               "文本/JSON (*.txt *.json *.csv);;所有文件 (*)")
         if path:
-            self.proxy_source_edit.setText(path)
+            self.proxy_file_edit.setText(path)
+            self.current_task.proxy_urls["file"] = path
             self.current_task.proxy_mode = "file"
             self.proxy_mode_combo.setCurrentIndex(self.proxy_mode_combo.findData("file"))
 
@@ -878,7 +922,8 @@ class RunPage(QWidget):
         if not url:
             QMessageBox.information(self, "默认代理 URL 为空", "请先在「代理池」页面设置兜底代理 URL。")
             return
-        self.proxy_source_edit.setText(url)
+        self.proxy_default_edit.setText(url)
+        self.current_task.proxy_urls["default"] = url
         self.current_task.proxy_mode = "default"
         self.proxy_mode_combo.setCurrentIndex(self.proxy_mode_combo.findData("default"))
 
@@ -887,7 +932,7 @@ class RunPage(QWidget):
         if task is None:
             return
         mode = task.proxy_mode
-        source = task.proxy_source.strip()
+        source = task.proxy_urls.get(mode, "").strip()
         if mode == "default":
             source = source or self.settings.default_proxy_url.strip()
         if mode == "file":
@@ -902,7 +947,7 @@ class RunPage(QWidget):
             self.proxy_status.setText(f"文件解析：{len(result.proxies)} 个代理，{len(result.errors)} 项失败")
             return
         if not source:
-            QMessageBox.information(self, "缺少 URL", "请填写代理 URL。")
+            QMessageBox.information(self, "缺少 URL", "当前代理方式还没有填写 URL。")
             return
         self.proxy_status.setText("正在请求代理 URL…")
         thread = FetchTextThread(source, self)
@@ -1002,7 +1047,7 @@ class RunPage(QWidget):
 
     def _resolve_proxies(self, task: RunTask) -> tuple[list[Proxy], str, bool]:
         mode = task.proxy_mode
-        source = task.proxy_source.strip()
+        source = task.proxy_urls.get(mode, "").strip()
         if mode == "none":
             return [], "", False
         if mode == "default":
