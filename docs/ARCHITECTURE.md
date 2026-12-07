@@ -44,6 +44,7 @@
 | `obpy/ui/config_dialogs.py` | 解析步骤、提取规则、断言/分类弹窗 |
 | `obpy/ui/request_editor.py` | 单请求可视化编辑（URL/Body/Headers/解析/断言） |
 | `obpy/ui/methods_palette.py` | 常用方法片段面板 + 自定义方法管理（支持独立页面模式） |
+| `obpy/ui/methods_picker.py` | 从配置编辑器打开的方法选择器，插入片段 |
 | `obpy/ui/custom_method_dialog.py` | 自定义方法脚本编辑与测试，新增时预填完整示例 |
 | `obpy/ui/highlighters.py` | `${...}` / `{name}` 变量引用高亮 |
 | `obpy/ui/pages/methods_page.py` | 顶部导航的常用方法页面 |
@@ -160,11 +161,12 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 
 辅助操作：
 
-- 请求列表的「＋ 新增模块」弹出请求 / 解析 / 断言三类模块；
+- 请求列表的「＋ 新增模块」弹出请求 / 解析 / 断言 / 常见方法四类模块；
+- 「常见方法」打开 `MethodPickerDialog`，将片段插入最近编辑的输入框；管理页在顶部导航；
 - 「解析」再细分解码步骤与字段提取；
 - 「取消编辑」丢弃未保存修改并从磁盘重新加载。
 
-常用方法已独立为顶部导航页面，不再放在配置编辑标签页中。
+常用方法管理页在顶部导航；配置编辑器的「新增模块 → 常见方法」仍保留选择器用于插入片段。
 
 `ConfigDocument` 保留原始 dict（包括未知字段），可视化编辑只更新已知键；保存前统一
 `normalize_config_data()` + `config_from_dict()` 校验，因此手写配置和可视化编辑不会互相破坏。
