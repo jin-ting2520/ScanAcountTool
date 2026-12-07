@@ -23,6 +23,7 @@ class AppSettings:
     stop_on_hit: bool = False
     proxy_check_url: str = "https://api.ipify.org?format=json"
     default_proxy_url: str = ""
+    remote_proxy_sources: list[dict] = field(default_factory=list)
     last_config: str = ""
     last_combo: str = ""
     last_proxy: str = ""

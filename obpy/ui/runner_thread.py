@@ -13,7 +13,7 @@ from ..core.compat import install_asyncio_policy
 from ..core.engine import CheckEngine, EngineSettings
 from ..core.http_client import check_proxy
 from ..core.models import Combo, Proxy
-from ..core.proxies import fetch_text_async
+from ..core.proxies import fetch_text_async, parse_proxy_lines
 from ..core.storage import ResultStore
 
 
@@ -115,6 +115,29 @@ class FetchTextThread(QThread):
             self.fetched.emit(text)
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))
+
+
+class RemoteSourcesThread(QThread):
+    """按行抓取多个远程代理源，并按每行协议解析无 scheme 的 ip:port。"""
+
+    source_done = Signal(int, str, int, int)  # row, error, parsed, invalid
+    completed = Signal(object)  # list[Proxy]
+
+    def __init__(self, sources: list[tuple[int, str, str]], parent=None):
+        super().__init__(parent)
+        self.sources = sources
+
+    def run(self) -> None:
+        imported: list[Proxy] = []
+        for row, url, protocol in self.sources:
+            try:
+                text = asyncio.run(fetch_text_async(url, timeout=25.0))
+                result = parse_proxy_lines(text, default_scheme=protocol)
+                imported.extend(result.proxies)
+                self.source_done.emit(row, "", len(result.proxies), len(result.errors))
+            except Exception as exc:  # noqa: BLE001
+                self.source_done.emit(row, str(exc), 0, 0)
+        self.completed.emit(imported)
 
 
 class ProxyCheckThread(QThread):

@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QTableView,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -25,9 +28,15 @@ from PySide6.QtWidgets import (
 from ...core.proxies import load_proxies, parse_proxy_lines
 from ...paths import DATA_DIR
 from ..models import ProxyTableModel
-from ..runner_thread import FetchTextThread, ProxyCheckThread
+from ..runner_thread import FetchTextThread, ProxyCheckThread, RemoteSourcesThread
 from ..state import AppState
 from ..widgets import Card
+
+REMOTE_PROTOCOLS = [
+    ("HTTP / HTTPS", "http"),
+    ("SOCKS4", "socks4"),
+    ("SOCKS5", "socks5"),
+]
 
 
 class ProxyPage(QWidget):
@@ -37,7 +46,10 @@ class ProxyPage(QWidget):
         self.check_thread: ProxyCheckThread | None = None
         self._fetch_thread: FetchTextThread | None = None
         self._fallback_fetch: FetchTextThread | None = None
+        self._remote_thread: RemoteSourcesThread | None = None
+        self._remote_loading = False
         self._build_ui()
+        self._load_remote_sources()
         self.state.proxies_changed.connect(self.refresh)
         self.refresh()
 
@@ -120,6 +132,49 @@ class ProxyPage(QWidget):
         fallback_card.add(self.default_url_status)
         root.addWidget(fallback_card)
 
+        remote_card = Card("远程代理源", "可添加多条；同一协议可重复；勾选启用的源会按每行协议测试并导入代理池")
+        remote_toolbar = QHBoxLayout()
+        self.add_remote_btn = QPushButton("＋ 添加远程源")
+        self.add_remote_btn.setObjectName("PrimaryButton")
+        self.add_remote_btn.clicked.connect(lambda: self._add_remote_source())
+        self.remove_remote_btn = QPushButton("删除选中")
+        self.remove_remote_btn.setObjectName("GhostButton")
+        self.remove_remote_btn.clicked.connect(self._remove_remote_sources)
+        self.clear_remote_btn = QPushButton("清空远程源")
+        self.clear_remote_btn.setObjectName("DangerButton")
+        self.clear_remote_btn.clicked.connect(self._clear_remote_sources)
+        self.test_remote_btn = QPushButton("测试并导入")
+        self.test_remote_btn.setObjectName("GhostButton")
+        self.test_remote_btn.clicked.connect(self._test_remote_sources)
+        remote_toolbar.addWidget(self.add_remote_btn)
+        remote_toolbar.addWidget(self.remove_remote_btn)
+        remote_toolbar.addWidget(self.clear_remote_btn)
+        remote_toolbar.addWidget(self.test_remote_btn)
+        remote_toolbar.addSpacing(8)
+        self.remote_status = QLabel("0 个源")
+        self.remote_status.setObjectName("Tiny")
+        remote_toolbar.addWidget(self.remote_status, 1)
+        remote_card.add_layout(remote_toolbar)
+        self.remote_table = QTableWidget(0, 4)
+        self.remote_table.setHorizontalHeaderLabels(["启用", "代理 URL", "协议", "状态"])
+        self.remote_table.verticalHeader().setVisible(False)
+        self.remote_table.setAlternatingRowColors(True)
+        self.remote_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.remote_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.remote_table.setMinimumHeight(120)
+        self.remote_table.setMaximumHeight(210)
+        remote_header = self.remote_table.horizontalHeader()
+        remote_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        remote_header.resizeSection(0, 58)
+        remote_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        remote_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        remote_header.resizeSection(2, 155)
+        remote_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        remote_header.resizeSection(3, 180)
+        self.remote_table.itemChanged.connect(self._on_remote_item_changed)
+        remote_card.add(self.remote_table, 1)
+        root.addWidget(remote_card)
+
         table_card = Card("代理列表")
         self.model = ProxyTableModel(self)
         self.table = QTableView()
@@ -160,7 +215,7 @@ class ProxyPage(QWidget):
         if hasattr(self, "default_url_edit"):
             self.default_url_edit.setText(self.state.settings.default_proxy_url)
             if self.state.settings.default_proxy_url:
-                self.default_url_status.setText("运行控制台任务选择「默认代理 URL」且未填写 URL 时，将直接请求此地址。")
+                self.default_url_status.setText("运行控制台任务选择「默认代理 URL」时，将直接请求此地址，并按任务协议解析。")
             else:
                 self.default_url_status.setText("未设置；运行控制台选择「默认代理 URL」时会提示配置。")
 
@@ -197,6 +252,206 @@ class ProxyPage(QWidget):
             + (f"（{preview}…）" if preview else "（响应格式可能不兼容）")
             + f"；无法解析 {len(result.errors)} 项。"
         )
+
+    # ------------------------------------------------------------------ 远程代理源
+
+    def _load_remote_sources(self) -> None:
+        self._remote_loading = True
+        try:
+            self.remote_table.setRowCount(0)
+            for source in self.state.settings.remote_proxy_sources:
+                if not isinstance(source, dict):
+                    continue
+                self._add_remote_source(
+                    str(source.get("url", "")),
+                    str(source.get("protocol", "http")),
+                    bool(source.get("enabled", True)),
+                    persist=False,
+                )
+        finally:
+            self._remote_loading = False
+        self._update_remote_status()
+
+    def _add_remote_source(self, url: str = "", protocol: str = "http",
+                           enabled: bool = True, persist: bool = True) -> None:
+        protocol = protocol if protocol in ("http", "socks4", "socks5") else "http"
+        previous = self._remote_loading
+        self._remote_loading = True
+        try:
+            row = self.remote_table.rowCount()
+            self.remote_table.insertRow(row)
+            check_item = QTableWidgetItem()
+            check_item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable
+            )
+            check_item.setCheckState(
+                Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked
+            )
+            self.remote_table.setItem(row, 0, check_item)
+            self.remote_table.setItem(row, 1, QTableWidgetItem(url))
+            combo = QComboBox()
+            for label, value in REMOTE_PROTOCOLS:
+                combo.addItem(label, value)
+            combo.setCurrentIndex(max(0, combo.findData(protocol)))
+            combo.currentIndexChanged.connect(
+                lambda _index, widget=combo: self._on_remote_combo_changed(widget)
+            )
+            self.remote_table.setCellWidget(row, 2, combo)
+            status_item = QTableWidgetItem("未测试")
+            status_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            self.remote_table.setItem(row, 3, status_item)
+            self.remote_table.setRowHeight(row, 38)
+        finally:
+            self._remote_loading = previous
+        if persist:
+            self._save_remote_sources()
+        self._update_remote_status()
+
+    def _remote_combo(self, row: int) -> QComboBox | None:
+        widget = self.remote_table.cellWidget(row, 2)
+        return widget if isinstance(widget, QComboBox) else None
+
+    def _collect_remote_sources(self) -> list[dict]:
+        sources: list[dict] = []
+        for row in range(self.remote_table.rowCount()):
+            check = self.remote_table.item(row, 0)
+            url = self.remote_table.item(row, 1)
+            combo = self._remote_combo(row)
+            sources.append({
+                "url": (url.text().strip() if url else ""),
+                "protocol": (str(combo.currentData()) if combo else "http"),
+                "enabled": bool(check and check.checkState() == Qt.CheckState.Checked),
+            })
+        return sources
+
+    def _save_remote_sources(self) -> None:
+        self.state.settings.remote_proxy_sources = self._collect_remote_sources()
+        try:
+            self.state.settings.save()
+        except OSError as exc:
+            self.remote_status.setText(f"远程源保存失败：{exc}")
+            return
+        self._update_remote_status()
+
+    def _update_remote_status(self) -> None:
+        total = self.remote_table.rowCount()
+        enabled = sum(
+            1 for row in range(total)
+            if (item := self.remote_table.item(row, 0)) is not None
+            and item.checkState() == Qt.CheckState.Checked
+            and (url := self.remote_table.item(row, 1)) is not None
+            and url.text().strip()
+        )
+        self.remote_status.setText(f"{total} 个源 · {enabled} 个启用且已填 URL")
+
+    def _on_remote_item_changed(self, item: QTableWidgetItem) -> None:
+        if self._remote_loading:
+            return
+        if item.column() == 3:
+            return
+        self._save_remote_sources()
+
+    def _on_remote_combo_changed(self, combo: QComboBox) -> None:
+        if self._remote_loading:
+            return
+        for row in range(self.remote_table.rowCount()):
+            if self.remote_table.cellWidget(row, 2) is combo:
+                status = self.remote_table.item(row, 3)
+                if status is not None:
+                    status.setText("未测试")
+                break
+        self._save_remote_sources()
+
+    def _remove_remote_sources(self) -> None:
+        rows = sorted({index.row() for index in self.remote_table.selectionModel().selectedRows()},
+                      reverse=True)
+        if not rows:
+            QMessageBox.information(self, "未选择", "请先选中要删除的远程源。")
+            return
+        for row in rows:
+            self.remote_table.removeRow(row)
+        self._save_remote_sources()
+
+    def _clear_remote_sources(self) -> None:
+        if not self.remote_table.rowCount():
+            return
+        answer = QMessageBox.question(
+            self, "清空远程源", "删除所有远程代理源配置？代理池中已导入的代理不会被删除。"
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.remote_table.setRowCount(0)
+        self._save_remote_sources()
+
+    def _test_remote_sources(self) -> None:
+        if self._remote_thread is not None and self._remote_thread.isRunning():
+            return
+        sources: list[tuple[int, str, str]] = []
+        for row in range(self.remote_table.rowCount()):
+            check = self.remote_table.item(row, 0)
+            url = self.remote_table.item(row, 1)
+            combo = self._remote_combo(row)
+            if not check or check.checkState() != Qt.CheckState.Checked or not url:
+                continue
+            value = url.text().strip()
+            if not value:
+                continue
+            sources.append((row, value, str(combo.currentData()) if combo else "http"))
+        if not sources:
+            QMessageBox.information(self, "没有可测试的源", "请勾选至少一个已填写 URL 的远程源。")
+            return
+        for row, _url, _protocol in sources:
+            status = self.remote_table.item(row, 3)
+            if status is not None:
+                status.setText("等待…")
+        self.remote_status.setText(f"正在测试 {len(sources)} 个远程源…")
+        self.remote_table.setEnabled(False)
+        for button in (self.add_remote_btn, self.remove_remote_btn,
+                       self.clear_remote_btn, self.test_remote_btn):
+            button.setEnabled(False)
+        thread = RemoteSourcesThread(sources, self)
+        thread.source_done.connect(self._remote_source_done)
+        thread.completed.connect(self._remote_sources_completed)
+        thread.finished.connect(self._remote_thread_finished)
+        self._remote_thread = thread
+        thread.start()
+
+    def _remote_source_done(self, row: int, error: str, parsed: int, invalid: int) -> None:
+        if not (0 <= row < self.remote_table.rowCount()):
+            return
+        status = self.remote_table.item(row, 3)
+        if status is None:
+            return
+        if error:
+            status.setText(f"失败：{error[:90]}")
+        else:
+            status.setText(f"解析 {parsed} 个 · 失败 {invalid} 项")
+
+    def _remote_sources_completed(self, imported: object) -> None:
+        proxies = list(imported) if isinstance(imported, list) else []
+        known = {proxy.key for proxy in self.state.proxies}
+        added = []
+        for proxy in proxies:
+            if proxy.key in known:
+                continue
+            known.add(proxy.key)
+            added.append(proxy)
+        if added:
+            self.state.set_proxies(list(self.state.proxies) + added, source="远程代理源")
+        self.remote_status.setText(
+            f"完成：解析 {len(proxies)} 个，新增 {len(added)} 个，代理池共 {len(self.state.proxies)} 个。"
+        )
+
+    def _remote_thread_finished(self) -> None:
+        thread = self._remote_thread
+        self._remote_thread = None
+        if thread is not None:
+            thread.deleteLater()
+        self.remote_table.setEnabled(True)
+        for button in (self.add_remote_btn, self.remove_remote_btn,
+                       self.clear_remote_btn, self.test_remote_btn):
+            button.setEnabled(True)
+        self._update_remote_status()
 
     def set_proxies(self, proxies, source: str) -> None:
         self.state.set_proxies(proxies, source=source)

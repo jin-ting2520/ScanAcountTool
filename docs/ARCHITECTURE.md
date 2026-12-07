@@ -140,7 +140,11 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - 任务表格单行显示配置、代理、并发、状态、进度和计数；
 - 详情页左侧设置该任务的代理方式、并发、重试、限速、延迟和停止策略；右侧仅展示该任务的统计、结果和日志；
 - 「开始全部」为每个待运行任务创建独立 `RunnerThread`，共享 `ResultStore`，互不阻塞；
-- 任务代理方式：直连 / 默认代理 URL / 代理文件 / URL 列表（一次性）/ 直接请求 URL（动态）；
+- 代理池页面支持多条远程源，每行保存 `url`、`protocol`、`enabled`；
+- 「测试并导入」按行协议解析无 scheme 的 `ip:port`，去重后加入代理池；
+- 远程源配置保存到 `AppSettings.remote_proxy_sources`（`data/settings.json`）；
+- 运行任务可选择「代理池已有代理」，直接使用导入后的代理池；
+- 任务代理方式：直连 / 默认代理 URL / 代理池已有代理 / 代理文件 / URL 列表（一次性）/ 直接请求 URL（动态）；
 - HTTP / SOCKS4 / SOCKS5 在 `RunTask.proxy_urls` 中各保留一个独立 URL；无 scheme 的 `ip:port` 按 `RunTask.proxy_protocol` 解析，显式 scheme 优先；
 - 代理池页面的 `default_proxy_url` 是运行任务「默认代理 URL」的兜底值。
 

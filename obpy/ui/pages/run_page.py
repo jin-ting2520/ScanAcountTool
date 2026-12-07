@@ -54,6 +54,7 @@ from ..widgets import Badge, Card, LogView, StatCard
 PROXY_MODES = [
     ("直连（不使用代理）", "none"),
     ("默认代理 URL（代理池）", "default"),
+    ("代理池已有代理", "pool"),
     ("代理文件", "file"),
     ("URL 列表（导入一次）", "url_list"),
     ("直接请求 URL（动态）", "url_api"),
@@ -124,6 +125,8 @@ class RunTask:
     def proxy_label(self) -> str:
         if self.proxy_mode == "none":
             return "直连"
+        if self.proxy_mode == "pool":
+            return "代理池"
         protocol = _PROTOCOL_LABELS.get(self.proxy_protocol, self.proxy_protocol).upper()
         source = self.proxy_source.strip()
         if self.proxy_mode == "default":
@@ -908,6 +911,8 @@ class RunPage(QWidget):
         protocol = _PROTOCOL_LABELS.get(task.proxy_protocol, task.proxy_protocol).upper()
         if task.proxy_mode == "none":
             return "直连（未启用代理）"
+        if task.proxy_mode == "pool":
+            return f"代理池已有 {len(self.state.proxies)} 个代理（协议以代理自身 scheme 为准）"
         if task.proxy_mode == "default":
             url = self.settings.default_proxy_url
             return f"{protocol} 默认 URL：{url}" if url else f"{protocol} 默认 URL 未设置"
@@ -953,6 +958,9 @@ class RunPage(QWidget):
             return
         mode = task.proxy_mode
         protocol = task.proxy_protocol
+        if mode == "pool":
+            self.proxy_status.setText(f"代理池：{len(self.state.proxies)} 个代理可用")
+            return
         if mode == "file":
             source = task.proxy_file.strip()
         elif mode == "default":
@@ -1078,6 +1086,10 @@ class RunPage(QWidget):
         protocol = task.proxy_protocol
         if mode == "none":
             return [], "", False
+        if mode == "pool":
+            if not self.state.proxies:
+                raise ValueError("代理池为空，请先在「代理池」页面导入代理")
+            return list(self.state.proxies), "", False
         if mode == "default":
             url = self.settings.default_proxy_url.strip()
             if not url:
