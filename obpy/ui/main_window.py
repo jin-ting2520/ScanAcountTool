@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -33,14 +33,16 @@ from .theme import COLORS
 
 class MainWindow(QMainWindow):
     NAV_ITEMS = [
-        ("▶  运行控制台", "运行检测、查看实时结果"),
-        ("◈  检测配置", "管理与预览 YAML/JSON 配置"),
-        ("✎  配置编辑", "可视化编辑请求、断言、解析和分类"),
-        ("⇄  代理池", "导入、检测与轮换代理"),
-        ("☰  账号 Combo", "导入 user:pass 账号文件"),
-        ("▤  结果库", "查询、导出与查看命中"),
-        ("⚙  设置", "存储路径与默认参数"),
+        ("▶", "运行控制台", "运行检测、查看实时结果"),
+        ("◈", "检测配置", "管理与预览 YAML/JSON 配置"),
+        ("✎", "配置编辑", "可视化编辑请求、断言、解析和分类"),
+        ("⇄", "代理池", "导入、检测与轮换代理"),
+        ("☰", "账号 Combo", "导入 user:pass 账号文件"),
+        ("▤", "结果库", "查询、导出与查看命中"),
+        ("⚙", "设置", "存储路径与默认参数"),
     ]
+    SIDEBAR_EXPANDED = 224
+    SIDEBAR_COLLAPSED = 64
 
     def __init__(self, settings: AppSettings | None = None):
         super().__init__()
@@ -50,7 +52,10 @@ class MainWindow(QMainWindow):
         self.resize(1380, 900)
         self.setMinimumSize(1180, 760)
         self.setWindowIcon(_make_icon())
+        self._sidebar_collapsed = False
+        self._sidebar_animation: QPropertyAnimation | None = None
         self._build_ui()
+        self._set_sidebar_collapsed(self.settings.sidebar_collapsed, animate=False)
         self._restore_geometry()
         self._sync_footer()
 
@@ -62,51 +67,62 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        sidebar = QFrame()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(224)
-        side_layout = QVBoxLayout(sidebar)
-        side_layout.setContentsMargins(16, 20, 16, 16)
-        side_layout.setSpacing(4)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.setFixedWidth(self.SIDEBAR_EXPANDED)
+        self.sidebar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.side_layout = QVBoxLayout(self.sidebar)
+        self.side_layout.setContentsMargins(16, 20, 16, 16)
+        self.side_layout.setSpacing(4)
 
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(10)
-        logo = QLabel()
-        logo.setPixmap(_make_pixmap(38))
-        brand_row.addWidget(logo)
-        brand_text = QVBoxLayout()
-        brand_text.setSpacing(0)
-        title = QLabel("OpenBulletPy")
-        title.setObjectName("BrandTitle")
-        sub = QLabel("接口测试 · 账号检测")
-        sub.setObjectName("BrandSub")
-        brand_text.addWidget(title)
-        brand_text.addWidget(sub)
-        brand_row.addLayout(brand_text)
-        brand_row.addStretch(1)
-        side_layout.addLayout(brand_row)
-        side_layout.addSpacing(18)
+        self.brand_row = QHBoxLayout()
+        self.brand_row.setSpacing(10)
+        self.logo = QLabel()
+        self.logo.setPixmap(_make_pixmap(38))
+        self.logo.setToolTip("OpenBulletPy")
+        self.brand_row.addWidget(self.logo)
+        self.brand_text = QVBoxLayout()
+        self.brand_text.setSpacing(0)
+        self.brand_title = QLabel("OpenBulletPy")
+        self.brand_title.setObjectName("BrandTitle")
+        self.brand_sub = QLabel("接口测试 · 账号检测")
+        self.brand_sub.setObjectName("BrandSub")
+        self.brand_text.addWidget(self.brand_title)
+        self.brand_text.addWidget(self.brand_sub)
+        self.brand_row.addLayout(self.brand_text)
+        self.brand_row.addStretch(1)
+        self.side_layout.addLayout(self.brand_row)
+        self.side_layout.addSpacing(18)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
-        for index, (label, tip) in enumerate(self.NAV_ITEMS):
-            button = QPushButton(label)
+        self.nav_meta: list[tuple[str, str]] = []
+        for index, (icon, label, tip) in enumerate(self.NAV_ITEMS):
+            button = QPushButton(f"{icon}  {label}")
             button.setObjectName("NavButton")
             button.setCheckable(True)
-            button.setToolTip(tip)
+            button.setToolTip(f"{label} · {tip}")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda checked=False, i=index: self.switch_page(i))
             self.nav_group.addButton(button, index)
             self.nav_buttons.append(button)
-            side_layout.addWidget(button)
-        side_layout.addStretch(1)
+            self.nav_meta.append((icon, label))
+            self.side_layout.addWidget(button)
+        self.side_layout.addStretch(1)
+
+        self.toggle_button = QPushButton("«  收起菜单")
+        self.toggle_button.setObjectName("SidebarToggle")
+        self.toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_button.setToolTip("收起菜单")
+        self.toggle_button.clicked.connect(self.toggle_sidebar)
+        self.side_layout.addWidget(self.toggle_button)
 
         self.footer = QLabel(f"v{__version__}  ·  SQLite")
         self.footer.setObjectName("Tiny")
         self.footer.setWordWrap(True)
-        side_layout.addWidget(self.footer)
-        layout.addWidget(sidebar)
+        self.side_layout.addWidget(self.footer)
+        layout.addWidget(self.sidebar)
 
         self.stack = QStackedWidget()
         self.run_page = RunPage(self.state)
@@ -156,6 +172,67 @@ class MainWindow(QMainWindow):
         elif page is self.config_page:
             self.config_page.refresh()
 
+    # ------------------------------------------------------------ 侧边栏收起/展开
+
+    def toggle_sidebar(self) -> None:
+        self._set_sidebar_collapsed(not self._sidebar_collapsed, animate=True)
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+
+    def _set_sidebar_collapsed(self, collapsed: bool, *, animate: bool = True) -> None:
+        collapsed = bool(collapsed)
+        if self._sidebar_animation is not None:
+            self._sidebar_animation.stop()
+            self._sidebar_animation.deleteLater()
+            self._sidebar_animation = None
+        self._sidebar_collapsed = collapsed
+        self.settings.sidebar_collapsed = collapsed
+        self._apply_sidebar_state(collapsed)
+        target = self.SIDEBAR_COLLAPSED if collapsed else self.SIDEBAR_EXPANDED
+        if not animate:
+            self.sidebar.setFixedWidth(target)
+            return
+        current = self.sidebar.width()
+        if current <= 0:
+            current = target
+        if current == target:
+            self.sidebar.setFixedWidth(target)
+            return
+        self.sidebar.setMinimumWidth(self.SIDEBAR_COLLAPSED)
+        self.sidebar.setMaximumWidth(current)
+        animation = QPropertyAnimation(self.sidebar, b"maximumWidth", self)
+        animation.setDuration(180)
+        animation.setStartValue(current)
+        animation.setEndValue(target)
+        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        animation.finished.connect(lambda: self._finish_sidebar_animation(target))
+        self._sidebar_animation = animation
+        animation.start()
+
+    def _finish_sidebar_animation(self, target: int) -> None:
+        self.sidebar.setFixedWidth(target)
+        if self._sidebar_animation is not None:
+            self._sidebar_animation.deleteLater()
+            self._sidebar_animation = None
+
+    def _apply_sidebar_state(self, collapsed: bool) -> None:
+        margin = 8 if collapsed else 16
+        self.side_layout.setContentsMargins(margin, 20, margin, 16)
+        self.brand_title.setVisible(not collapsed)
+        self.brand_sub.setVisible(not collapsed)
+        self.footer.setVisible(not collapsed)
+        for button, (icon, label) in zip(self.nav_buttons, self.nav_meta):
+            button.setText(icon if collapsed else f"{icon}  {label}")
+            button.setProperty("collapsed", collapsed)
+            _repolish(button)
+        self.toggle_button.setText("»" if collapsed else "«  收起菜单")
+        self.toggle_button.setToolTip("展开菜单" if collapsed else "收起菜单")
+        self.toggle_button.setProperty("collapsed", collapsed)
+        _repolish(self.toggle_button)
+        self.logo.setToolTip("展开菜单" if collapsed else "OpenBulletPy")
+
     def _use_config(self, path: str) -> None:
         self.run_page.select_config(path)
         self.switch_page(0)
@@ -194,6 +271,9 @@ class MainWindow(QMainWindow):
             pass
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        if self._sidebar_animation is not None:
+            self._sidebar_animation.stop()
+            self._sidebar_animation = None
         if not self.studio_page.maybe_leave():
             event.ignore()
             return
@@ -223,6 +303,13 @@ class MainWindow(QMainWindow):
             pass
         self.state.close()
         event.accept()
+
+
+def _repolish(widget: QWidget) -> None:
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+    widget.update()
 
 
 def _make_pixmap(size: int) -> QPixmap:

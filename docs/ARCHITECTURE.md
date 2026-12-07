@@ -113,6 +113,7 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - `RunnerThread` 内创建 asyncio loop；引擎回调直接 `Signal.emit`，Qt 自动排队到 GUI 线程。
 - `stop/pause/resume` 由 GUI 调 `loop.call_soon_threadsafe(engine.request_*)`。
 - 关闭窗口时先停止并等待线程，再关闭 `ResultStore`。
+- 侧边栏 224px ↔ 64px 使用 `QPropertyAnimation` 动画；收起时只保留品牌图标、导航图标和展开按钮，状态写入 `settings.json`。
 
 ## 7. 性能取舍
 

@@ -31,6 +31,17 @@ def test_main_window_builds():
             app.processEvents()
             assert window.studio_page.doc is not None
             assert window.studio_page.request_editor.id_edit.text()
+            assert window.sidebar.width() == window.SIDEBAR_EXPANDED
+            window._set_sidebar_collapsed(True, animate=False)
+            app.processEvents()
+            assert window.sidebar.width() == window.SIDEBAR_COLLAPSED
+            assert window.nav_buttons[0].text() == "▶"
+            assert window.brand_title.isHidden()
+            window._set_sidebar_collapsed(False, animate=False)
+            app.processEvents()
+            assert window.sidebar.width() == window.SIDEBAR_EXPANDED
+            assert "运行控制台" in window.nav_buttons[0].text()
+            assert not window.brand_title.isHidden()
         finally:
             window.close()
             app.processEvents()

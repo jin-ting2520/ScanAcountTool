@@ -170,6 +170,31 @@ QPushButton#NavButton:checked {
     font-weight: 600;
     border-left: 3px solid #4f8cff;
 }
+QPushButton#NavButton[collapsed="true"] {
+    text-align: center;
+    padding: 10px 0;
+    font-size: 16px;
+}
+QPushButton#SidebarToggle {
+    background: transparent;
+    border: 1px solid #2b3441;
+    border-radius: 8px;
+    color: #8b94a7;
+    padding: 7px 10px;
+    text-align: left;
+    font-size: 12px;
+}
+QPushButton#SidebarToggle:hover {
+    background: #1d2430;
+    color: #e7eaf0;
+    border-color: #3a4555;
+}
+QPushButton#SidebarToggle[collapsed="true"] {
+    text-align: center;
+    padding: 7px 0;
+    font-size: 18px;
+    color: #9fb0c7;
+}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: #10141b;
     border: 1px solid #2b3441;
