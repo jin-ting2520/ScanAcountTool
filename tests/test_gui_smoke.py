@@ -56,6 +56,12 @@ def test_main_window_builds():
             window.run_page.select_config(example_copy)
             app.processEvents()
             assert window.run_page.task_model.rowCount() == 2
+            sample_combo = os.path.join(root, "combos", "sample.txt")
+            first_task, second_task = window.run_page.tasks
+            window.run_page._load_task_combos(first_task, sample_combo)
+            window.run_page._load_task_combos(second_task, sample_combo)
+            assert first_task.combo_count == second_task.combo_count == 6
+            assert first_task.combo_path == second_task.combo_path == sample_combo
             assert window.run_page.view_stack.currentWidget() is window.run_page.list_page
             window.run_page._open_task_detail(window.run_page.task_model.index(0, 0))
             app.processEvents()

@@ -816,6 +816,7 @@ class RunPage(QWidget):
             self.task_name_label.setText(task.config_name)
             self.task_path_label.setText(task.config_path)
             self.combo_path_edit.setText(task.combo_path)
+            self.combo_path_edit.setCursorPosition(0)
             if task.combos:
                 stats = task.combo_stats or {}
                 self.combo_count_label.setText(
