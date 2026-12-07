@@ -15,21 +15,11 @@ from obpy.core.template import (
 )
 
 
-def test_whitewhale_config_loads():
-    config = load_config("configs/whitewhale_vpn.yaml")
-    assert config.name.startswith("白鲸")
-    assert len(config.requests) == 2
+def test_example_config_loads():
+    config = load_config("configs/example_json_api.yaml")
+    assert "示例" in config.name
+    assert len(config.requests) == 1
     assert config.requests[0].method == "POST"
-    assert config.requests[1].method == "GET"
-    assert config.hit_statuses == ["paid"]
-
-
-def test_laddervpn_config_loads():
-    config = load_config("configs/laddervpn_login.yaml")
-    assert "LadderVPN" in config.name
-    assert len(config.requests) == 2
-    assert config.requests[0].method == "POST"
-    assert config.output["format"] == "json"
 
 
 def test_config_requires_request():
@@ -77,12 +67,15 @@ def test_template_rejects_private_access():
 
 
 def test_classify_rules():
-    config = load_config("configs/whitewhale_vpn.yaml")
-    paid_context = {
-        "packs": [{"id": "pack", "val": "VIP"}],
-        "abstract": "VIP会员", "warning": "", "latest_buy": "", "latest_ticket": 0,
-        "nickname": "n", "email": "e", "user_id": 1,
-    }
+    config = config_from_dict({
+        "name": "classify-test",
+        "requests": [{"id": "r", "method": "GET", "url": "http://example.invalid"}],
+        "classify": [{
+            "if": "any(isinstance(p, dict) and p.get('tier') == 'pro' for p in (items or []))",
+            "result": "paid",
+        }],
+    })
+    paid_context = {"items": [{"tier": "pro"}]}
     assert eval_condition(config.classify[0]["if"], paid_context)
-    free_context = {**paid_context, "packs": [], "abstract": "免费用户"}
+    free_context = {"items": [], "abstract": "免费用户"}
     assert not eval_condition(config.classify[0]["if"], free_context)

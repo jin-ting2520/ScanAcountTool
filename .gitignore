@@ -27,6 +27,9 @@ exports/
 logs/
 
 # 个人配置/敏感数据
+configs/*
+!configs/example_json_api.yaml
+local_configs/
 configs/local_*.yaml
 configs/local_*.yml
 combos/*.txt

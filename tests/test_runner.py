@@ -5,7 +5,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml
 
 from obpy.core.config import config_from_dict
 from obpy.core.engine import CheckEngine, EngineSettings
@@ -18,9 +17,61 @@ from tests.mock_server import MockWhaleServer
 
 @pytest.fixture()
 def whale_config():
-    raw = yaml.safe_load(Path("configs/whitewhale_vpn.yaml").read_text(encoding="utf-8"))
     with MockWhaleServer() as server:
-        raw["shared_variables"]["host"] = server.url
+        raw = {
+            "schema": "obpy/v1",
+            "name": "Mock VPN 检测",
+            "hit_statuses": ["paid"],
+            "default_result": "invalid",
+            "shared_variables": {"host": server.url},
+            "requests": [
+                {
+                    "id": "login",
+                    "method": "POST",
+                    "url": "${host}/account/login?pkg=test",
+                    "body": "account=${urlencode(username)}&passwd=${md5(password)}",
+                    "body_type": "form",
+                    "decode": [
+                        {"type": "des", "mode": "decrypt", "cipher": "ecb",
+                         "key": "google.c", "padding": "pkcs5", "input": "hex", "output": "text"},
+                        {"type": "json"},
+                    ],
+                    "extract": {
+                        "login_status": "status",
+                        "login_msg": "result.msg",
+                        "api_key": "result._key",
+                        "email": "result.user.email",
+                        "nickname": "result.user.nick",
+                    },
+                    "checks": [{
+                        "if": "login_status != 1 or not api_key",
+                        "result": "invalid", "label": "登录失败",
+                        "reason": "${login_msg}", "stop": True,
+                    }],
+                },
+                {
+                    "id": "profile",
+                    "method": "GET",
+                    "url": "${host}/pack/info/me?_key=${urlencode(api_key)}",
+                    "decode": [
+                        {"type": "des", "mode": "decrypt", "cipher": "ecb",
+                         "key": "google.c", "padding": "pkcs5", "input": "hex", "output": "text"},
+                        {"type": "json"},
+                    ],
+                    "extract": {
+                        "packs": "result.myPack",
+                        "abstract": "result.abstractInfo",
+                    },
+                },
+            ],
+            "classify": [
+                {
+                    "if": "any(isinstance(p, dict) and str(p.get('id', '')).strip().lower() == 'pack' and str(p.get('val', '')).strip().lower() == 'vip' for p in (packs or []))",
+                    "result": "paid", "label": "有效付费",
+                },
+                {"result": "free", "label": "免费无效"},
+            ],
+        }
         yield config_from_dict(raw), server
 
 

@@ -16,8 +16,7 @@ ScanAccountTool 把一个检测任务拆成「配置 + 账号 + 代理 + 并发�
 - **代理**：HTTP / HTTPS / SOCKS4 / SOCKS5 / SOCKS5H，支持文件、URL、粘贴导入；
 - **结果**：有效登录自动写入本地 SQLite，付费 / 免费 / 无效分类可查询、可导出。
 
-项目内置了 **白鲸VPN（com.bjchuhai 1.47）** 的检测配置：
-登录 → 读取用户详情 → 根据 App 原生 `UserInfo.isVip()` 逻辑判断「有效付费 / 免费无效」。
+仓库只附带一个公共示例配置 `configs/example_json_api.yaml`；目标站点配置请在本地创建，不提交到仓库。
 
 ## 功能特性
 
@@ -43,7 +42,7 @@ ScanAccountTool 把一个检测任务拆成「配置 + 账号 + 代理 + 并发�
 | 打包 | 提供 PyInstaller spec + `build_exe.bat`，可生成单文件 `dist/ScanAccountTool.exe` |
 | CLI | 无界面批量运行、限速、导出、代理检测、配置校验 |
 | 结果输出 | 按配置把指定提取字段组装成 JSON 或文本，写入数据库 `details_json.output`，不改变结果表格列 |
-| 测试 | 40 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
+| 测试 | 39 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
 
 ## 快速开始
 
@@ -75,7 +74,7 @@ python -m obpy gui
 
 ```bash
 python -m obpy run \
-  -c configs/whitewhale_vpn.yaml \
+  -c configs/example_json_api.yaml \
   -f combos/sample.txt \
   --no-proxy \
   --concurrency 10 \
@@ -85,7 +84,7 @@ python -m obpy run \
 导入代理并启用：
 
 ```bash
-python -m obpy run -c configs/whitewhale_vpn.yaml -f combos/accounts.txt \
+python -m obpy run -c configs/example_json_api.yaml -f combos/accounts.txt \
   -p proxies/list.txt --concurrency 50 --rate-limit 20
 ```
 
@@ -98,31 +97,19 @@ python -m obpy run ... --proxy-url https://example.com/proxies.txt
 ### 4. 其他命令
 
 ```bash
-python -m obpy validate -c configs/whitewhale_vpn.yaml
+python -m obpy validate -c configs/example_json_api.yaml
 python -m obpy proxy-check -p proxies/list.txt --check-url https://api.ipify.org?format=json
 python -m obpy version
 ```
 
-## 白鲸VPN 配置说明
+## 示例配置
 
-配置文件：[`configs/whitewhale_vpn.yaml`](configs/whitewhale_vpn.yaml)
-详细分析：[`docs/WHITE_WHALE.md`](docs/WHITE_WHALE.md)
+仓库只提交公共示例配置：
 
-流程：
+[`configs/example_json_api.yaml`](configs/example_json_api.yaml)
 
-1. `POST https://wa01.googla.org/account/login`
-   - Query：固定 13 个基础参数（`platform/api_version/app_version/lang/_key/market_id/pkg/device_id/model/sys_version/ts/sub_pkg/version_code`）
-   - Body：`account=<账号>&passwd=<MD5(密码)>`
-2. 响应是 **DES/ECB/PKCS5Padding** 的十六进制字符串，Key 为 `"google.com"` 前 8 字节 = `"google.c"`；解密后是 JSON。
-3. 登录成功拿到 `result._key`，再 `GET /pack/info/me?...&_key=...`，同样 DES 解密。
-4. 分类（复刻 App 字节码 `UserInfo.isVip()`）：
-   - `result.myPack` 中存在 `id == "pack"` 且 `val == "vip"` → **有效付费**；
-   - 登录成功但没有该套餐 → **免费无效**；
-   - 登录失败 / `_key` 失效 → **无效**。
+目标站点、账号相关的配置请在本地创建并导入，不要提交到 Git；`configs/` 下除示例外的文件已被 `.gitignore` 忽略。
 
-`device_id` 在每个运行批次内固定（`shared_variables`），不会每个账号随机变化；`ts` 每个请求实时更新。
-
-> 本仓库不包含任何真实账号、密码、代理或 Token。示例 combo 全部是虚构的 `@example.test` 账号。
 
 ## 界面概览
 
@@ -237,7 +224,7 @@ output:
 
 ![常用方法页面](docs/methods.png)
 
-内置方法已通用化，不依赖白鲸 VPN；白鲸配置中的 DES key `google.c` 是目标接口专用参数，仍保留在 [configs/whitewhale_vpn.yaml](configs/whitewhale_vpn.yaml) 中，配置本身未改。
+内置方法不绑定具体站点；目标专用参数请放在本地配置中，不要提交到仓库。
 
 ### 自定义方法
 
@@ -320,26 +307,6 @@ classify:
 
 完整字段、模板函数和加解密步骤见 [`docs/CONFIG.md`](docs/CONFIG.md)。
 
-## LadderVPN 登录检测配置
-
-配置文件：[`configs/laddervpn_login.yaml`](configs/laddervpn_login.yaml)
-
-已确认的登录流程：
-
-```text
-POST https://www.laddervpn.org/ucenter/login
-Content-Type: application/x-www-form-urlencoded
-email=<urlencode(username)>
-password=<urlencode(password)>
-```
-
-- 登录失败会重定向回 `/ucenter/login` 或显示 `Sign-in failed`；
-- 配置会再访问 `/ucenter/index`，提取套餐页标题和套餐关键词；
-- 当前把登录成功标记为 **valid / 登录有效**，并输出 `login_title`、`panel_title`、`plan_hint`、`final_url`。
-
-> `/ucenter/index#/ladder/manageplan` 是 Angular 单页应用，套餐数据由前端接口加载；  
-> 免费账号页面也可能出现 VIP/升级字样，不能只凭页面文本判付费。  
-> 要完成 paid/free 分类，需要用**授权测试账号**抓取套餐接口响应后再补 `classify` 规则。
 
 ## 代理格式
 
@@ -381,7 +348,7 @@ dist\ScanAccountTool.exe
 这是单文件、无控制台窗口的 GUI 程序。首次启动会在 exe 同级创建：
 
 ```text
-configs\              # 自动释放内置配置（白鲸VPN/示例）
+configs\              # 自动释放公共示例配置
 data\                 # results.db、settings.json、custom_methods.json
 ```
 
@@ -412,11 +379,11 @@ dist\ScanAccountTool.exe --smoke-test
 │  ├─ settings.py      # 桌面设置
 │  └─ paths.py         # 源码/打包路径
 ├─ assets/             # 应用图标
-├─ configs/            # 检测配置（白鲸VPN / LadderVPN / 示例）
+├─ configs/            # 仅提交公共示例配置
 ├─ combos/             # 示例账号（虚构）
 ├─ proxies/            # 示例代理格式（不可用）
 ├─ tests/              # pytest + mock 服务器 + 本地代理
-├─ docs/               # 配置语法、架构、白鲸VPN分析、截图
+├─ docs/               # 配置语法、架构、截图
 ├─ ScanAccountTool.spec   # PyInstaller 构建配置
 ├─ build_exe.bat       # 一键构建 EXE
 ├─ start_gui.bat
@@ -453,22 +420,14 @@ pytest -q
 
 覆盖：
 
-- DES 标准向量、AES 往返、白鲸响应解密链；
+- DES 标准向量、AES 往返、响应解密链；
 - 代理行格式（HTTP/SOCKS4/SOCKS5/认证/异常）；
 - YAML 配置加载、模板表达式与受限执行；
-- mock 白鲸服务器的 paid / free / invalid 全流程；
+- mock 服务器的 paid / free / invalid 全流程；
 - 45 账号并发 + SQLite 落库 + 敏感字段脱敏；
 - HTTP / SOCKS4 / SOCKS5 三种本地代理的真实传输；
 - PySide6 主窗口离屏冒烟。
 
-真实接口验证（2026-12-06/07）：
-
-```text
-POST https://wa01.googla.org/account/login   （虚构账号 testacc001）
-→ HTTP 200，DES 解密：{"ts":...,"status":0,"result":{"code":104,"msg":"账号或密码错误"}}
-```
-
-这说明算法、Key、hex 编码、参数校验和 HTTP 链路均可用。付费/免费路径使用 mock 数据验证分类逻辑；没有在真实服务上使用任何真实账号。
 
 ## 安全与合规
 

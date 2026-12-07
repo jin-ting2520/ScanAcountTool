@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 
 import pytest
@@ -48,8 +49,11 @@ def test_main_window_builds():
             assert window.studio_page.request_editor.id_edit.text()
             assert not window.windowIcon().isNull()
             root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            window.run_page.select_config(os.path.join(root, "configs", "example_json_api.yaml"))
-            window.run_page.select_config(os.path.join(root, "configs", "whitewhale_vpn.yaml"))
+            example = os.path.join(root, "configs", "example_json_api.yaml")
+            example_copy = os.path.join(tmp, "example_copy.yaml")
+            shutil.copyfile(example, example_copy)
+            window.run_page.select_config(example)
+            window.run_page.select_config(example_copy)
             app.processEvents()
             assert window.run_page.task_model.rowCount() == 2
             assert window.run_page.view_stack.currentWidget() is window.run_page.list_page

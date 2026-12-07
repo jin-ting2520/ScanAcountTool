@@ -21,7 +21,7 @@ for package in ("curl_cffi", "Crypto"):
 
 # 首次启动会把这些配置复制到 exe 同级 configs/（见 obpy/paths.py）
 datas += [
-    ("configs", "configs"),
+    ("configs/example_json_api.yaml", "configs"),
     ("combos", "combos"),
     ("proxies", "proxies"),
     ("assets/icon.ico", "assets"),
