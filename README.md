@@ -27,12 +27,13 @@ OpenBulletPy 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参�
 | 代理 | HTTP、HTTPS、SOCKS4、SOCKS5、SOCKS5H；轮询 / 随机 / 粘性 / 最少使用 / 最少失败 |
 | 代理隐蔽性 | 禁用环境变量代理与 `NO_PROXY` 绕过；SOCKS5H 远端 DNS；失败冷却、健康检测、出口 IP 记录 |
 | 并发 | 1–2000 并发、全局 RPS 限速、随机请求间隔、失败重试、命中即停 |
-| 配置 DSL | 请求链、模板变量、JSON 路径提取、正则、断言、分类规则、共享变量 |
+| 配置 DSL | 请求链、模板变量、JSON 路径提取、正则、断言、分类规则、共享变量；兼容 `assertions`/`parsing`/`classification` 等别名 |
+| 配置工作台 | 可视化编辑请求、Headers/Params、解析/解码、字段提取、断言、分类规则、变量；支持源码/YAML 双向编辑 |
 | 加解密 | MD5/SHA1/SHA256/SHA512、HMAC、Base64/Hex/URL、DES/3DES、AES-CBC/CTR/CFB/OFB/GCM、RSA、RC4、XOR、JWT、gzip/zlib |
 | 存储 | SQLite WAL，后台批量写入；成功账号自动保存，可选保存失败结果 |
-| 界面 | PySide6 暗色 GUI：运行控制台、配置预览、代理池、账号、结果库、设置 |
+| 界面 | PySide6 暗色 GUI：运行控制台、配置工作台、代理池、账号、结果库、设置 |
 | CLI | 无界面批量运行、限速、导出、代理检测、配置校验 |
-| 测试 | 22 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
+| 测试 | 25 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
 
 ## 快速开始
 
@@ -117,10 +118,27 @@ python -m obpy version
 
 - **运行控制台**：选配置、导入账号/代理、设置并发/限速/延迟、实时统计与结果。
 - **检测配置**：配置列表、YAML 预览、校验、导入、一键使用。
+- **配置编辑（新增）**：配置工作台，左侧显示全部配置，右侧可视化编辑请求、断言、解析、分类和变量；另有 YAML/JSON 源码页和常用方法面板。
 - **代理池**：文件 / URL / 粘贴导入，批量检测、出口 IP、可用性统计、导出。
 - **账号 Combo**：文件导入、粘贴导入、去重统计、预览。
 - **结果库**：按类型/关键词筛选，查看请求轨迹，导出 CSV/付费 TXT。
 - **设置**：结果库路径、代理检测 URL、默认参数、数据目录。
+
+### 配置工作台
+
+![配置工作台](docs/studio.png)
+
+可视化编辑器覆盖：
+
+- 基础信息：名称、作者、版本、标签、命中状态、默认结果；
+- 共享变量 / 账号变量；
+- 请求：ID、方法、URL、Body 类型与内容、超时、重试、TLS、重定向、TLS 指纹、HTTP 版本；
+- Headers / Query Params 表格；
+- 解析/解码流水线：Hex、Base64、URL、JSON、DES、3DES、AES（含 GCM）、RC4、XOR、RSA、正则、替换、截取、gzip、JWT；
+- 字段提取：JSON 路径、正则、表达式、固定值；
+- 断言：if、结果、标签、原因、stop、详情；
+- 分类规则：按顺序匹配的 if/result/label/reason/details；
+- 常用方法面板：MD5、SHA-256、HMAC、Base64、URL 编码、DES/AES、JSON 路径、正则、时间戳、随机 hex、UUID、账号变量；可插入最近编辑的输入框或复制。
 
 ## 配置 DSL 速览
 
@@ -194,6 +212,10 @@ user:pass@1.2.3.4:8080
 ├─ obpy/
 │  ├─ core/            # 配置、模板、加解密、HTTP、代理、调度、SQLite
 │  ├─ ui/              # PySide6 界面（页面、模型、主题、线程）
+│  │  ├─ config_dialogs.py    # 解析/提取/断言/分类弹窗
+│  │  ├─ request_editor.py    # 单个请求可视化编辑
+│  │  ├─ methods_palette.py   # 常用方法面板
+│  │  └─ pages/config_studio_page.py  # 配置工作台
 │  ├─ cli.py           # 命令行
 │  ├─ settings.py      # 桌面设置
 │  └─ paths.py

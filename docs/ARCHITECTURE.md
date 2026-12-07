@@ -30,7 +30,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `obpy/core/config.py` | YAML/JSON 加载、字段校验、SHA256 |
+| `obpy/core/config.py` | YAML/JSON 加载、别名归一化、字段校验、`ConfigDocument`、SHA256 |
 | `obpy/core/template.py` | `${...}` 模板、受限表达式、内置函数 |
 | `obpy/core/crypto.py` | DES/3DES/AES/RSA/RC4/XOR/哈希原语 |
 | `obpy/core/transforms.py` | decode 流水线、hex/base64/JSON/正则 |
@@ -40,6 +40,10 @@
 | `obpy/core/proxies.py` | 代理解析、URL 拉取、轮换池、冷却 |
 | `obpy/core/engine.py` | 并发队列、限速、重试、统计、落库 |
 | `obpy/core/storage.py` | SQLite schema、后台批量写入、查询/导出 |
+| `obpy/ui/config_dialogs.py` | 解析步骤、提取规则、断言/分类弹窗 |
+| `obpy/ui/request_editor.py` | 单请求可视化编辑（URL/Body/Headers/解析/断言） |
+| `obpy/ui/methods_palette.py` | 常用方法片段面板 |
+| `obpy/ui/pages/config_studio_page.py` | 配置工作台：列表/表单/源码/保存 |
 | `obpy/ui/runner_thread.py` | asyncio 引擎放入 QThread，信号回 GUI |
 | `obpy/ui/pages/*` | 各页面 |
 
@@ -117,7 +121,21 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - **结果写库异步化**：批量提交，避免 SQLite 锁等待拖慢网络协程。
 - **GUI 表格上限**：实时表 2000 行，完整数据在 SQLite 查询页。
 
-## 8. 限制与后续方向
+## 8. 配置工作台
+
+「配置编辑」页面分为三块：
+
+1. **全部配置**：左侧列表展示 `configs/` 下所有 YAML/JSON，支持搜索、新建、导入、删除；
+2. **可视化编辑**：基础信息、共享/账号变量、请求列表 + 单请求编辑器、分类规则；
+3. **源码 / 常用方法**：YAML/JSON 源码可直接编辑并应用；常用方法面板可把 `${md5(password)}`、
+   `${des_decrypt(...)}`、JSON 路径、断言条件等片段插入最近编辑的输入框。
+
+`ConfigDocument` 保留原始 dict（包括未知字段），可视化编辑只更新已知键；保存前统一
+`normalize_config_data()` + `config_from_dict()` 校验，因此手写配置和可视化编辑不会互相破坏。
+`assertions`/`checks`、`parsing`/`extract`、`classification`/`classify` 等别名在加载时归一化，
+这也让老配置和不同习惯的配置都能进入同一个表单。
+
+## 9. 限制与后续方向
 
 - 不解析 OpenBullet `.loli` 配置，需要手工迁移为 YAML。
 - 没有浏览器自动化/验证码识别；纯 HTTP 接口检测。

@@ -239,6 +239,69 @@ QTableView::item {
     padding: 6px 8px;
     border-bottom: 1px solid #1d232d;
 }
+QTableWidget {
+    background: #12161d;
+    alternate-background-color: #141922;
+    border: 1px solid #262d39;
+    border-radius: 8px;
+    gridline-color: #1d232d;
+    selection-background-color: #223350;
+    selection-color: #ffffff;
+}
+QHeaderView {
+    background: #1a1f28;
+    border: none;
+}
+QHeaderView::section {
+    background: #1a1f28;
+    color: #8f99ab;
+    border: none;
+    border-bottom: 1px solid #2a323f;
+    padding: 8px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QTabWidget::pane {
+    border: 1px solid #262d39;
+    border-radius: 10px;
+    background: transparent;
+    top: -1px;
+}
+QTabBar::tab {
+    background: transparent;
+    color: #8b94a7;
+    padding: 9px 18px;
+    margin-right: 4px;
+    border-bottom: 2px solid transparent;
+    font-size: 13px;
+}
+QTabBar::tab:hover {
+    color: #d7deea;
+    background: #171d27;
+    border-radius: 7px 7px 0 0;
+}
+QTabBar::tab:selected {
+    color: #ffffff;
+    border-bottom: 2px solid #4f8cff;
+    font-weight: 600;
+}
+QGroupBox {
+    border: 1px solid #262d39;
+    border-radius: 9px;
+    margin-top: 12px;
+    padding: 12px 8px 8px 8px;
+    background: #151a22;
+    font-weight: 600;
+    color: #c8d0de;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0 5px;
+    color: #9fb0c7;
+    background: #151a22;
+}
 QHeaderView::section {
     background: #1a1f28;
     color: #8f99ab;

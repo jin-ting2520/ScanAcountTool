@@ -109,7 +109,7 @@ class SettingsPage(QWidget):
 
     def load_from_state(self) -> None:
         s = self.state.settings
-        self.db_edit.setText(s.db_path)
+        self.db_edit.setText(str(s.db_path))
         self.concurrency_spin.setValue(max(1, s.concurrency))
         self.check_url_edit.setText(s.proxy_check_url)
         self.save_invalid_check.setChecked(s.save_invalid)

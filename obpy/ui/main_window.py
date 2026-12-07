@@ -22,6 +22,7 @@ from .. import APP_NAME, APP_NAME_CN, __version__
 from ..settings import AppSettings
 from .pages.combo_page import ComboPage
 from .pages.config_page import ConfigPage
+from .pages.config_studio_page import ConfigStudioPage
 from .pages.proxy_page import ProxyPage
 from .pages.results_page import ResultsPage
 from .pages.run_page import RunPage
@@ -34,6 +35,7 @@ class MainWindow(QMainWindow):
     NAV_ITEMS = [
         ("▶  运行控制台", "运行检测、查看实时结果"),
         ("◈  检测配置", "管理与预览 YAML/JSON 配置"),
+        ("✎  配置编辑", "可视化编辑请求、断言、解析和分类"),
         ("⇄  代理池", "导入、检测与轮换代理"),
         ("☰  账号 Combo", "导入 user:pass 账号文件"),
         ("▤  结果库", "查询、导出与查看命中"),
@@ -109,16 +111,18 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.run_page = RunPage(self.state)
         self.config_page = ConfigPage(self.state)
+        self.studio_page = ConfigStudioPage(self.state)
         self.proxy_page = ProxyPage(self.state)
         self.combo_page = ComboPage(self.state)
         self.results_page = ResultsPage(self.state)
         self.settings_page = SettingsPage(self.state)
-        for page in (self.run_page, self.config_page, self.proxy_page,
+        for page in (self.run_page, self.config_page, self.studio_page, self.proxy_page,
                      self.combo_page, self.results_page, self.settings_page):
             self.stack.addWidget(page)
         layout.addWidget(self.stack, 1)
 
         self.config_page.use_config.connect(self._use_config)
+        self.studio_page.use_config.connect(self._use_config)
         self.run_page.run_completed.connect(self._on_run_completed)
         self.settings_page.settings_saved.connect(self._on_settings_saved)
         self.settings_page.results_cleared.connect(self._on_results_cleared)
@@ -131,18 +135,25 @@ class MainWindow(QMainWindow):
         self._sync_footer()
 
     def switch_page(self, index: int) -> None:
+        current = self.stack.currentWidget()
+        if current is self.studio_page and self.stack.currentIndex() != index:
+            if not self.studio_page.maybe_leave():
+                for i, button in enumerate(self.nav_buttons):
+                    button.setChecked(i == self.stack.currentIndex())
+                return
         self.stack.setCurrentIndex(index)
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(i == index)
-        if index == 4:
+        page = self.stack.currentWidget()
+        if page is self.results_page:
             self.results_page.refresh()
-        elif index == 5:
+        elif page is self.settings_page:
             self.settings_page.load_from_state()
-        elif index == 3:
+        elif page is self.combo_page:
             self.combo_page.refresh()
-        elif index == 2:
+        elif page is self.proxy_page:
             self.proxy_page._update_status_label()
-        elif index == 1:
+        elif page is self.config_page:
             self.config_page.refresh()
 
     def _use_config(self, path: str) -> None:
@@ -183,6 +194,9 @@ class MainWindow(QMainWindow):
             pass
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        if not self.studio_page.maybe_leave():
+            event.ignore()
+            return
         runner = self.run_page.runner
         if runner is not None and runner.isRunning():
             answer = QMessageBox.question(

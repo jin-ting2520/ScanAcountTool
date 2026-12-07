@@ -2,6 +2,34 @@
 
 配置可以是 YAML（推荐）或 JSON。根节点是对象，最小可用配置只有一个 `name` 和 `requests`。
 
+## 0. 兼容别名与可视化编辑
+
+配置加载时会归一化常见别名，同时保留未知字段（因此可以在配置里放自定义 `ui`/扩展字段而不影响运行）：
+
+| 规范键 | 可用别名 |
+| --- | --- |
+| `requests` | `steps` / `request` / `http_requests` |
+| `shared_variables` | `globals` / `global_variables` / `shared` |
+| `variables` | `vars` |
+| `classify` | `classification` / `result_rules` / `results` |
+| `defaults` | `options` |
+| 请求 `headers` | `header` |
+| 请求 `params` | `query` |
+| 请求 `body` | `data` / `payload` / `request_body` |
+| 请求 `body_type` | `body_format` |
+| 请求 `checks` | `assertions` / `assert` / `validations` |
+| 请求 `extract` | `parsing` / `parse` / `extractors` |
+| 请求 `decode` | `parsers` / `transforms` / `decoders` |
+
+另外：
+
+- `metadata: {author, version, tags, description}` 可以作为顶层字段的替代；
+- `headers` / `params` 支持 `{key: value}`、`[{name, value}]`、`[[key, value]]`；
+- `extract` 支持映射，也支持带 `name` 的规则列表（见第 5 节）；
+- `shared_variables` 每个运行批次计算一次，`variables` 每个 combo 计算一次。
+
+桌面端的「配置编辑」页面会把这些结构加载成表单；未知字段在保存时保留。源码页可直接编辑 YAML/JSON，点击「应用源码到可视化」后再保存。
+
 ## 1. 顶层字段
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -174,6 +202,22 @@ extract:
 - `a.b[0].c`
 - `a["key.with.dots"]`
 - `$` 前缀（可选）
+
+也可以写成规则列表（可视化编辑器会归一化为映射）：
+
+```yaml
+extract:
+  - name: token
+    type: json
+    path: result.token
+  - name: email
+    type: regex
+    pattern: '"email"\\s*:\\s*"([^"]+)"'
+    group: 1
+  - name: uid
+    type: expr
+    expr: "int(result.user.userID)"
+```
 
 缺失字段返回 `null`。提取结果会写入上下文，后续请求/规则可直接用 `${token}`、`${email}`。
 

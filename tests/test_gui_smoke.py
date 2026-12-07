@@ -22,11 +22,15 @@ def test_main_window_builds():
         settings.db_path = os.path.join(tmp, "gui.db")
         window = MainWindow(settings)
         try:
-            assert window.stack.count() == 6
+            assert window.stack.count() == 7
             for index in range(window.stack.count()):
                 window.switch_page(index)
                 app.processEvents()
                 assert window.stack.currentIndex() == index
+            window.switch_page(2)
+            app.processEvents()
+            assert window.studio_page.doc is not None
+            assert window.studio_page.request_editor.id_edit.text()
         finally:
             window.close()
             app.processEvents()
