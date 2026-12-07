@@ -28,7 +28,7 @@ OpenBulletPy 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参�
 | 代理隐蔽性 | 禁用环境变量代理与 `NO_PROXY` 绕过；SOCKS5H 远端 DNS；失败冷却、健康检测、出口 IP 记录 |
 | 并发 | 1–2000 并发、全局 RPS 限速、随机请求间隔、失败重试、命中即停 |
 | 配置 DSL | 请求链、模板变量、JSON 路径提取、正则、断言、分类规则、共享变量；兼容 `assertions`/`parsing`/`classification` 等别名 |
-| 配置工作台 | 顶部导航；配置列表、可视化编辑请求、解析/解码、字段提取、断言、分类、变量；支持源码/YAML 双向编辑、取消编辑 |
+| 配置列表 | 顶部导航；全部配置、可视化编辑请求、解析/解码、字段提取、断言、分类、变量；支持源码/YAML 双向编辑、取消编辑 |
 | 自定义方法 | 在「常用方法」中用 Python 编写并保存方法，自动注册为 `${my_method(...)}` 表达式 |
 | 加解密 | MD5/SHA1/SHA256/SHA512、HMAC、Base64/Hex/URL、DES/3DES、AES-CBC/CTR/CFB/OFB/GCM、RSA、RC4、XOR、JWT、gzip/zlib |
 | 存储 | SQLite WAL，后台批量写入；成功账号自动保存，可选保存失败结果 |

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 COLORS = {
     "bg": "#0e1116",
-    "sidebar": "#12151c",
     "card": "#171b23",
     "card2": "#1c212b",
     "border": "#262d39",
@@ -32,10 +31,6 @@ QWidget {
 }
 QWidget#Root {
     background: #0e1116;
-}
-QFrame#Sidebar {
-    background: #12151c;
-    border-right: 1px solid #202631;
 }
 QFrame#TopBar {
     background: #12151c;
@@ -182,50 +177,6 @@ QPushButton#GhostButton {
 QPushButton#GhostButton:hover {
     background: #1d2430;
     color: #e7eaf0;
-}
-QPushButton#NavButton {
-    background: transparent;
-    border: none;
-    border-radius: 9px;
-    color: #8b94a7;
-    text-align: left;
-    padding: 10px 14px;
-    font-size: 13px;
-}
-QPushButton#NavButton:hover {
-    background: #181d26;
-    color: #d7deea;
-}
-QPushButton#NavButton:checked {
-    background: #1c2636;
-    color: #ffffff;
-    font-weight: 600;
-    border-left: 3px solid #4f8cff;
-}
-QPushButton#NavButton[collapsed="true"] {
-    text-align: center;
-    padding: 10px 0;
-    font-size: 16px;
-}
-QPushButton#SidebarToggle {
-    background: transparent;
-    border: 1px solid #2b3441;
-    border-radius: 8px;
-    color: #8b94a7;
-    padding: 7px 10px;
-    text-align: left;
-    font-size: 12px;
-}
-QPushButton#SidebarToggle:hover {
-    background: #1d2430;
-    color: #e7eaf0;
-    border-color: #3a4555;
-}
-QPushButton#SidebarToggle[collapsed="true"] {
-    text-align: center;
-    padding: 7px 0;
-    font-size: 18px;
-    color: #9fb0c7;
 }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
     background: #10141b;
