@@ -252,6 +252,8 @@ data\                 # results.db、settings.json、custom_methods.json
 dist\OpenBulletPy.exe --smoke-test
 ```
 
+> **Windows 任务栏图标**：程序启动时会设置 `AppUserModelID`，并从 `assets/icon.ico` 加载多尺寸图标。如果替换旧 exe 后任务栏仍显示旧图标，这是 Windows 图标缓存：取消固定/重新固定任务栏图标，或重启资源管理器（`taskkill /f /im explorer.exe & start explorer.exe`）即可。
+
 ## 项目结构
 
 ```text

@@ -2,28 +2,47 @@
 
 from __future__ import annotations
 
+import ctypes
 import sys
 import traceback
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .. import APP_NAME
 from ..core.compat import install_asyncio_policy
 from ..settings import AppSettings
+from .branding import apply_windows_window_icon, make_icon
 from .main_window import MainWindow
 from .theme import STYLE
 
 
+def _set_windows_app_id() -> None:
+    """让 Windows 任务栏按 OpenBulletPy 而不是 python/pyinstaller 归组和取图标。"""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "OpenBulletPy.Desktop.1"
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_gui(smoke_test: bool = False) -> int:
     install_asyncio_policy()
+    _set_windows_app_id()
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
+    app.setOrganizationName("OpenBulletPy")
+    app.setDesktopFileName("OpenBulletPy")
+    app_icon = make_icon()
+    app.setWindowIcon(app_icon)
     app.setStyle("Fusion")
     app.setFont(QFont("Microsoft YaHei UI", 10))
     app.setStyleSheet(STYLE)
@@ -38,10 +57,16 @@ def run_gui(smoke_test: bool = False) -> int:
 
     sys.excepthook = excepthook
     window = MainWindow(AppSettings.load())
+    window.setWindowIcon(app_icon)
     window.show()
+    app.processEvents()
+    apply_windows_window_icon(window)
     if smoke_test:
-        # 打包后无控制台，用离屏冒烟测试验证 Qt/依赖可加载并自动退出。
-        QTimer.singleShot(1200, app.quit)
+        # 打包后无控制台；用一次事件循环处理 + 关闭窗口验证依赖，避免后台进程滞留。
+        app.processEvents()
+        window.close()
+        app.processEvents()
+        return 0
     return app.exec()
 
 

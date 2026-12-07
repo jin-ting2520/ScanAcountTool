@@ -24,6 +24,7 @@ datas += [
     ("configs", "configs"),
     ("combos", "combos"),
     ("proxies", "proxies"),
+    ("assets/icon.ico", "assets"),
 ]
 
 a = Analysis(

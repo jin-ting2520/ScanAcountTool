@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -19,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, APP_NAME_CN, __version__
 from ..settings import AppSettings
+from .branding import make_icon, make_pixmap
 from .pages.combo_page import ComboPage
 from .pages.config_studio_page import ConfigStudioPage
 from .pages.proxy_page import ProxyPage
@@ -26,7 +26,6 @@ from .pages.results_page import ResultsPage
 from .pages.run_page import RunPage
 from .pages.settings_page import SettingsPage
 from .state import AppState
-from .theme import COLORS
 
 
 class MainWindow(QMainWindow):
@@ -46,7 +45,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} · {APP_NAME_CN}")
         self.resize(1420, 900)
         self.setMinimumSize(1180, 760)
-        self.setWindowIcon(_make_icon())
+        self.setWindowIcon(make_icon())
         self._build_ui()
         self._restore_geometry()
         self._sync_footer()
@@ -68,7 +67,7 @@ class MainWindow(QMainWindow):
         top_layout.setSpacing(12)
 
         logo = QLabel()
-        logo.setPixmap(_make_pixmap(34))
+        logo.setPixmap(make_pixmap(34))
         logo.setToolTip(APP_NAME)
         top_layout.addWidget(logo)
         brand = QVBoxLayout()
@@ -213,24 +212,3 @@ class MainWindow(QMainWindow):
             pass
         self.state.close()
         event.accept()
-
-
-def _make_pixmap(size: int) -> QPixmap:
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QColor(COLORS["accent"]))
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.drawRoundedRect(0, 0, size, size, size * 0.24, size * 0.24)
-    painter.setPen(QColor("#ffffff"))
-    font = QFont("Segoe UI", int(size * 0.42))
-    font.setBold(True)
-    painter.setFont(font)
-    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "OB")
-    painter.end()
-    return pixmap
-
-
-def _make_icon() -> QIcon:
-    return QIcon(_make_pixmap(64))

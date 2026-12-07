@@ -33,6 +33,7 @@ def test_main_window_builds():
             app.processEvents()
             assert window.studio_page.doc is not None
             assert window.studio_page.request_editor.id_edit.text()
+            assert not window.windowIcon().isNull()
         finally:
             window.close()
             app.processEvents()
