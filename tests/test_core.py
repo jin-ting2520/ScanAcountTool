@@ -79,6 +79,13 @@ def test_proxy_json_api_formats():
         assert result.proxies, text
 
 
+def test_schemeless_proxy_uses_selected_protocol():
+    proxy = parse_proxy_lines("47.113.219.226:59394", default_scheme="socks5").proxies[0]
+    assert proxy.scheme == "socks5"
+    assert proxy.host == "47.113.219.226"
+    assert proxy.port == 59394
+
+
 def test_dynamic_proxy_pool_fetches_on_demand():
     import asyncio
 

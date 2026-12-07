@@ -98,7 +98,8 @@ worker 取 combo
 7. 任务级代理来源：
    - 静态文件 / URL 列表：启动时一次性载入 `ProxyPool`；
    - 动态 URL：`ProxyPool.fetcher` 在需要时直接请求 API，解析文本/JSON 为 `Proxy`；
-   - 默认 URL：代理池页面设置 `default_proxy_url`，任务选择默认代理时作为兜底。
+   - 默认 URL：代理池页面设置 `default_proxy_url`，任务选择默认代理时作为兜底；
+   - 文件/API 无 scheme 时按任务协议解析，避免 `ip:port` 被误判成 HTTP。
 8. 结果中的密码、`_key`、token 等在入库/展示前脱敏。
 
 ## 5. 数据存储
@@ -140,7 +141,7 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - 详情页左侧设置该任务的代理方式、并发、重试、限速、延迟和停止策略；右侧仅展示该任务的统计、结果和日志；
 - 「开始全部」为每个待运行任务创建独立 `RunnerThread`，共享 `ResultStore`，互不阻塞；
 - 任务代理方式：直连 / 默认代理 URL / 代理文件 / URL 列表（一次性）/ 直接请求 URL（动态）；
-- 每种方式在 `RunTask.proxy_urls` 中保留独立 URL，切换方式不会覆盖其他类型的配置；代理协议由 URL scheme 决定；
+- HTTP / SOCKS4 / SOCKS5 在 `RunTask.proxy_urls` 中各保留一个独立 URL；无 scheme 的 `ip:port` 按 `RunTask.proxy_protocol` 解析，显式 scheme 优先；
 - 代理池页面的 `default_proxy_url` 是运行任务「默认代理 URL」的兜底值。
 
 ## 9. 配置列表与模块化编辑

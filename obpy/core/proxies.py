@@ -145,10 +145,12 @@ async def fetch_text_async(url: str, timeout: float = 25.0, headers: dict[str, s
         return response.text
 
 
-async def fetch_proxies_from_url(url: str, timeout: float = 20.0) -> list[Proxy]:
+async def fetch_proxies_from_url(
+    url: str, timeout: float = 20.0, default_scheme: str = "http"
+) -> list[Proxy]:
     """运行时直接请求代理 URL，兼容单条文本、列表文本、JSON 数组/对象。"""
     text = await fetch_text_async(url, timeout=timeout)
-    return parse_proxy_lines(text).proxies
+    return parse_proxy_lines(text, default_scheme=default_scheme).proxies
 
 
 def fetch_text(url: str, timeout: float = 25.0, headers: dict[str, str] | None = None) -> str:

@@ -44,15 +44,19 @@ def test_main_window_builds():
             app.processEvents()
             assert window.run_page.view_stack.currentWidget() is window.run_page.detail_page
             task = window.run_page.tasks[0]
-            window.run_page.proxy_default_edit.setText("http://default-proxy.invalid/get")
             window.run_page.proxy_file_edit.setText("C:/proxies.txt")
-            window.run_page.proxy_url_list_edit.setText("http://list.invalid/proxies")
-            window.run_page.proxy_url_api_edit.setText("http://api.invalid/get")
+            window.run_page.proxy_http_edit.setText("http://http.invalid/list")
+            window.run_page.proxy_socks4_edit.setText("http://socks4.invalid/list")
+            window.run_page.proxy_socks5_edit.setText("http://socks5.invalid/list")
+            window.run_page.proxy_protocol_combo.setCurrentIndex(
+                window.run_page.proxy_protocol_combo.findData("socks5")
+            )
             app.processEvents()
-            assert task.proxy_urls["default"] == "http://default-proxy.invalid/get"
-            assert task.proxy_urls["file"] == "C:/proxies.txt"
-            assert task.proxy_urls["url_list"] == "http://list.invalid/proxies"
-            assert task.proxy_urls["url_api"] == "http://api.invalid/get"
+            assert task.proxy_protocol == "socks5"
+            assert task.proxy_file == "C:/proxies.txt"
+            assert task.proxy_urls["http"] == "http://http.invalid/list"
+            assert task.proxy_urls["socks4"] == "http://socks4.invalid/list"
+            assert task.proxy_urls["socks5"] == "http://socks5.invalid/list"
         finally:
             window.close()
             app.processEvents()

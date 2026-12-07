@@ -95,6 +95,7 @@ class CheckEngine:
         on_done: DoneCallback | None = None,
         proxy_api_url: str = "",
         proxy_fetch_each: bool = True,
+        proxy_default_scheme: str = "http",
     ) -> None:
         self.config = config
         self.combos = list(combos)
@@ -106,6 +107,7 @@ class CheckEngine:
         self.on_log = on_log
         self.on_done = on_done
         self.proxy_api_url = proxy_api_url
+        self.proxy_default_scheme = proxy_default_scheme
 
         self.run_id = uuid.uuid4().hex
         self.runner = ConfigRunner(config)
@@ -113,7 +115,9 @@ class CheckEngine:
         fetcher = None
         if proxy_api_url:
             async def _fetch() -> list[Proxy]:
-                return await fetch_proxies_from_url(proxy_api_url)
+                return await fetch_proxies_from_url(
+                    proxy_api_url, default_scheme=self.proxy_default_scheme
+                )
 
             fetcher = _fetch
         self.pool = ProxyPool(
