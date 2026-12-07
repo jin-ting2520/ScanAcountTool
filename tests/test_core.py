@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 
 import pytest
@@ -166,3 +167,18 @@ def test_checkpoint_resume_and_error_retry(tmp_path):
     assert store.count(key) == 1
     store.clear(key)
     assert store.done(key) == set()
+
+
+def test_proxy_dead_marking_is_per_task():
+    proxy = Proxy.parse("http://127.0.0.1:1")
+    assert proxy is not None
+
+    async def run():
+        first = ProxyPool([proxy])
+        second = ProxyPool([proxy])
+        await first.release(proxy, ok=False, error="timeout", fatal=True)
+        assert first.stats()["dead"] == 1
+        assert second.stats()["dead"] == 0
+        assert await second.acquire(wait=False) is not None
+
+    asyncio.run(run())

@@ -143,6 +143,7 @@ class CheckEngine:
         self._stop_event: asyncio.Event | None = None
         self._pause_event: asyncio.Event | None = None
         self._worker_tasks: list[asyncio.Task[Any]] = []
+        self._dead_proxy_keys: set[tuple[str, str, int, str, str]] = set()
         self._stop_reason = ""
         self._running = False
         self._finished = False
@@ -380,6 +381,12 @@ class CheckEngine:
                         "network", "proxy", "timeout"
                     )
                     fatal = result.error_kind in ("proxy", "timeout")
+                    if fatal and proxy.key not in self._dead_proxy_keys:
+                        self._dead_proxy_keys.add(proxy.key)
+                        self._log(
+                            f"[代理淘汰] {proxy.masked} | "
+                            f"{result.error_kind or 'proxy'} | {result.error[:120]}"
+                        )
                     await self.pool.release(proxy, ok=ok, latency_ms=latency,
                                             error=result.error, fatal=fatal)
                     proxy_acquired = False
@@ -454,7 +461,10 @@ class CheckEngine:
         )
 
     def _emit_stats(self) -> None:
-        self._safe(self.on_stats, self.stats.as_dict())
+        data = self.stats.as_dict()
+        if self.settings.use_proxy:
+            data["proxy_stats"] = self.pool.stats()
+        self._safe(self.on_stats, data)
 
     def summary(self) -> dict[str, Any]:
         data = self.stats.as_dict()

@@ -512,6 +512,10 @@ class RunPage(QWidget):
         self.proxy_status.setObjectName("Tiny")
         self.proxy_status.setWordWrap(True)
         proxy_layout.addWidget(self.proxy_status, 4, 0, 1, 4)
+        self.proxy_state_label = QLabel("本任务代理池：—")
+        self.proxy_state_label.setObjectName("Tiny")
+        self.proxy_state_label.setWordWrap(True)
+        proxy_layout.addWidget(self.proxy_state_label, 5, 0, 1, 4)
         settings_layout.addWidget(proxy_group)
 
         settings_group = QGroupBox("运行参数")
@@ -966,6 +970,7 @@ class RunPage(QWidget):
             self.checkpoint_label.setText("暂无断点记录")
             self.resume_check.setChecked(True)
             self.proxy_status.setText("—")
+            self.proxy_state_label.setText("本任务代理池：—")
             self.result_model.clear()
             self.log_view.clear()
             for card in (self.stat_done, self.stat_paid, self.stat_free, self.stat_fail, self.stat_speed):
@@ -1369,6 +1374,18 @@ class RunPage(QWidget):
         self.progress.setValue(max(0, min(100, int(stats.get("progress", 0)))))
         self.progress_label.setText(f"{done} / {total}" if total else "—")
         self.detail_status.setText(task.error or task.status)
+        proxy_stats = stats.get("proxy_stats") or {}
+        if proxy_stats:
+            self.proxy_state_label.setText(
+                f"本任务代理池：可用 {proxy_stats.get('alive', 0)} · "
+                f"冷却 {proxy_stats.get('cooling', 0)} · "
+                f"已淘汰 {proxy_stats.get('dead', 0)} · "
+                f"使用中 {proxy_stats.get('in_use', 0)} / 总 {proxy_stats.get('total', 0)}"
+            )
+        elif task.settings.use_proxy:
+            self.proxy_state_label.setText("本任务代理池：等待获取代理…")
+        else:
+            self.proxy_state_label.setText("本任务代理池：—")
         self._update_detail_badge(task)
 
     def _update_task_count(self) -> None:
