@@ -13,6 +13,7 @@ from .paths import APP_ROOT, DEFAULT_DB_PATH, SETTINGS_PATH
 class AppSettings:
     db_path: str = str(DEFAULT_DB_PATH)
     concurrency: int = 20
+    max_per_proxy: int = 3
     use_proxy: bool = False
     proxy_strategy: str = "round_robin"
     retries: int = 1

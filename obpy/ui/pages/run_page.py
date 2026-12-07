@@ -526,6 +526,10 @@ class RunPage(QWidget):
             self.strategy_combo.addItem(label, value)
         self.retries_spin = QSpinBox()
         self.retries_spin.setRange(0, 10)
+        self.max_per_proxy_spin = QSpinBox()
+        self.max_per_proxy_spin.setRange(0, 100)
+        self.max_per_proxy_spin.setSpecialValueText("不限")
+        self.max_per_proxy_spin.setToolTip("同一个代理最多同时承载几个请求；0 表示不限")
         self.rate_spin = QDoubleSpinBox()
         self.rate_spin.setRange(0, 5000)
         self.rate_spin.setDecimals(1)
@@ -544,14 +548,16 @@ class RunPage(QWidget):
         sgrid.addWidget(self.strategy_combo, 0, 3)
         sgrid.addWidget(QLabel("重试"), 1, 0)
         sgrid.addWidget(self.retries_spin, 1, 1)
-        sgrid.addWidget(QLabel("限速/秒"), 1, 2)
-        sgrid.addWidget(self.rate_spin, 1, 3)
-        sgrid.addWidget(QLabel("延迟最小"), 2, 0)
-        sgrid.addWidget(self.delay_min_spin, 2, 1)
-        sgrid.addWidget(QLabel("延迟最大"), 2, 2)
-        sgrid.addWidget(self.delay_max_spin, 2, 3)
-        sgrid.addWidget(self.save_invalid_check, 3, 0, 1, 2)
-        sgrid.addWidget(self.stop_on_hit_check, 3, 2, 1, 2)
+        sgrid.addWidget(QLabel("每代理并发"), 1, 2)
+        sgrid.addWidget(self.max_per_proxy_spin, 1, 3)
+        sgrid.addWidget(QLabel("限速/秒"), 2, 0)
+        sgrid.addWidget(self.rate_spin, 2, 1)
+        sgrid.addWidget(QLabel("延迟最小"), 3, 0)
+        sgrid.addWidget(self.delay_min_spin, 3, 1)
+        sgrid.addWidget(QLabel("延迟最大"), 3, 2)
+        sgrid.addWidget(self.delay_max_spin, 3, 3)
+        sgrid.addWidget(self.save_invalid_check, 4, 0, 1, 2)
+        sgrid.addWidget(self.stop_on_hit_check, 4, 2, 1, 2)
         settings_layout.addWidget(settings_group)
         settings_layout.addStretch(1)
 
@@ -641,7 +647,7 @@ class RunPage(QWidget):
         self._set_detail_enabled(False)
 
     def _connect_detail_signals(self) -> None:
-        for widget in (self.concurrency_spin, self.retries_spin):
+        for widget in (self.concurrency_spin, self.retries_spin, self.max_per_proxy_spin):
             widget.valueChanged.connect(self._on_detail_changed)
         self.strategy_combo.currentIndexChanged.connect(self._on_detail_changed)
         self.rate_spin.valueChanged.connect(self._on_detail_changed)
@@ -840,6 +846,7 @@ class RunPage(QWidget):
             concurrency=max(1, self.settings.concurrency),
             use_proxy=False,
             proxy_strategy=self.settings.proxy_strategy,
+            max_per_proxy=max(0, self.settings.max_per_proxy),
             retries=max(0, self.settings.retries),
             retry_delay=1.0,
             rate_limit=max(0.0, self.settings.rate_limit),
@@ -929,6 +936,7 @@ class RunPage(QWidget):
             for protocol, edit in self.proxy_file_edits.items():
                 edit.setText(task.proxy_files.get(protocol, ""))
             self.concurrency_spin.setValue(task.settings.concurrency)
+            self.max_per_proxy_spin.setValue(max(0, task.settings.max_per_proxy))
             strategy_index = self.strategy_combo.findData(task.settings.proxy_strategy)
             self.strategy_combo.setCurrentIndex(max(0, strategy_index))
             self.retries_spin.setValue(task.settings.retries)
@@ -973,6 +981,7 @@ class RunPage(QWidget):
                    self.combo_path_edit, self.combo_browse_btn, self.combo_load_btn,
                    self.resume_check, self.clear_checkpoint_btn,
                    self.concurrency_spin, self.strategy_combo, self.retries_spin,
+                   self.max_per_proxy_spin,
                    self.rate_spin, self.delay_min_spin, self.delay_max_spin,
                    self.save_invalid_check, self.stop_on_hit_check,
                    self.task_start_btn, self.task_pause_btn, self.task_stop_btn]
@@ -987,6 +996,7 @@ class RunPage(QWidget):
             return
         task = self.current_task
         task.settings.concurrency = self.concurrency_spin.value()
+        task.settings.max_per_proxy = self.max_per_proxy_spin.value()
         task.settings.proxy_strategy = self.strategy_combo.currentData() or "round_robin"
         task.settings.retries = self.retries_spin.value()
         task.settings.rate_limit = self.rate_spin.value()

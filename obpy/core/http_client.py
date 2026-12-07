@@ -35,6 +35,7 @@ class HttpError(RuntimeError):
 @dataclass
 class HttpSettings:
     timeout: float = 20.0
+    connect_timeout: float = 6.0
     verify_tls: bool = True
     follow_redirects: bool = True
     impersonate: str | None = None
@@ -106,6 +107,13 @@ class HttpClient:
         if self._session is not None:
             self._session.cookies.clear()
 
+    def _timeout_value(self, total: float) -> float | tuple[float, float]:
+        total = max(0.1, float(total))
+        connect = max(0.0, float(self.settings.connect_timeout or 0.0))
+        if connect and connect < total:
+            return (connect, total)
+        return total
+
     async def request(
         self,
         method: str,
@@ -134,7 +142,7 @@ class HttpClient:
 
         request_kwargs: dict[str, Any] = {
             "headers": final_headers,
-            "timeout": self.settings.timeout if timeout is None else timeout,
+            "timeout": self._timeout_value(self.settings.timeout if timeout is None else timeout),
             "allow_redirects": self.settings.follow_redirects if follow_redirects is None else follow_redirects,
             "verify": self.settings.verify_tls if verify_tls is None else verify_tls,
         }

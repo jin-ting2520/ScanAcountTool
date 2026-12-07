@@ -333,6 +333,7 @@ class ProxyPool:
         ok: bool,
         latency_ms: int = 0,
         error: str = "",
+        fatal: bool = False,
     ) -> None:
         async with self._lock:
             entry = next((e for e in self.entries if e.proxy.key == proxy.key), None)
@@ -348,9 +349,11 @@ class ProxyPool:
             else:
                 entry.fail += 1
                 entry.last_error = error[:300]
-                entry.cooldown_until = time.time() + self.cooldown
-                if entry.fail >= self.dead_after:
+                if fatal or entry.fail >= self.dead_after:
+                    # 连接超时/代理错误直接淘汰，避免同一个死代理被并发 worker 反复使用。
                     entry.dead = True
+                else:
+                    entry.cooldown_until = time.time() + self.cooldown
 
     async def set_egress_ip(self, proxy: Proxy, ip: str) -> None:
         async with self._lock:

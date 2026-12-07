@@ -32,7 +32,7 @@ class EngineSettings:
     concurrency: int = 20
     use_proxy: bool = False
     proxy_strategy: str = "round_robin"
-    max_per_proxy: int = 0
+    max_per_proxy: int = 3
     proxy_cooldown: float = 60.0
     retries: int = 1
     retry_delay: float = 1.0
@@ -379,7 +379,9 @@ class CheckEngine:
                     ok = result.status not in ("retry",) and result.error_kind not in (
                         "network", "proxy", "timeout"
                     )
-                    await self.pool.release(proxy, ok=ok, latency_ms=latency, error=result.error)
+                    fatal = result.error_kind in ("proxy", "timeout")
+                    await self.pool.release(proxy, ok=ok, latency_ms=latency,
+                                            error=result.error, fatal=fatal)
                     proxy_acquired = False
 
                 if result.status == "retry" and attempt < attempts - 1:
@@ -426,8 +428,11 @@ class CheckEngine:
 
     def _http_settings(self) -> HttpSettings:
         defaults = self.config.request_defaults
+        total_timeout = float(defaults.get("timeout", 20))
+        connect_timeout = float(defaults.get("connect_timeout", 6.0) or 6.0)
         return HttpSettings(
-            timeout=float(defaults.get("timeout", 20)),
+            timeout=total_timeout,
+            connect_timeout=min(connect_timeout, total_timeout),
             verify_tls=bool(defaults.get("verify_tls", True)),
             follow_redirects=bool(defaults.get("follow_redirects", True)),
             impersonate=(str(defaults["impersonate"]) if defaults.get("impersonate") else None),
