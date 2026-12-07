@@ -1190,7 +1190,18 @@ class RunPage(QWidget):
             sources = self._configured_remote_sources()
             if not self.state.proxies and not sources:
                 raise ValueError("代理池为空；请先在代理池页面获取/导入代理")
-            return list(self.state.proxies), sources, False
+            proxies = list(self.state.proxies)
+            if self.state.proxy_status:
+                # 手动检测过的失败代理不再进入任务；未检测的仍可使用。
+                proxies = [
+                    proxy for proxy in proxies
+                    if self.state.proxy_status.get(proxy.key, {}).get("ok") is not False
+                ]
+            if proxies:
+                return proxies, sources, False
+            if sources:
+                return [], sources, False
+            raise ValueError("代理池中只剩手动检测失败的代理；请重新检测或换代理源")
         if mode == "url":
             sources = [
                 (value, protocol)
