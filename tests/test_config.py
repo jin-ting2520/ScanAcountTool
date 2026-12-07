@@ -30,6 +30,16 @@ def test_template_helpers():
                           {"packs": [{"id": "pack", "val": "vip"}]})
 
 
+def test_template_api_testing_helpers():
+    assert len(eval_expr("sha384('x')", {})) == 96
+    assert eval_expr("base64url_decode(base64url_encode('hello'))", {}) == "hello"
+    assert eval_expr("crc32('abc')", {}) == 891568578
+    assert eval_expr("query_params('a=1&b=2')", {}) == {"a": "1", "b": "2"}
+    assert eval_expr("urljoin('https://api.example.com/v1/', '../users')", {}) == \
+        "https://api.example.com/users"
+    assert eval_expr("regex_all('a1 b2 c3', r'[a-z](\\d)')", {}) == ["1", "2", "3"]
+
+
 def test_template_rejects_private_access():
     with pytest.raises(EvalError):
         eval_expr("().__class__", {})

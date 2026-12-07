@@ -16,9 +16,11 @@ import re
 import secrets
 import time
 import uuid as _uuid
+import zlib
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Callable
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qsl, quote, unquote, urljoin as _urljoin
 
 from . import crypto
 from .extractor import json_get
@@ -111,6 +113,10 @@ def sha256(value: Any) -> str:
     return crypto.hash_hex(value, "sha256")
 
 
+def sha384(value: Any) -> str:
+    return crypto.hash_hex(value, "sha384")
+
+
 def sha512(value: Any) -> str:
     return crypto.hash_hex(value, "sha512")
 
@@ -123,6 +129,10 @@ def hmac_sha256(key: Any, value: Any) -> str:
     return crypto.hmac_hex(value, key, "sha256")
 
 
+def hmac_md5(key: Any, value: Any) -> str:
+    return crypto.hmac_hex(value, key, "md5")
+
+
 def hmac_sha512(key: Any, value: Any) -> str:
     return crypto.hmac_hex(value, key, "sha512")
 
@@ -133,6 +143,16 @@ def base64_encode(value: Any) -> str:
 
 def base64_decode(value: Any) -> str:
     return base64.b64decode(_as_text(value).strip()).decode("utf-8", errors="replace")
+
+
+def base64url_encode(value: Any) -> str:
+    return base64.urlsafe_b64encode(_as_bytes(value)).decode("ascii").rstrip("=")
+
+
+def base64url_decode(value: Any) -> str:
+    text = _as_text(value).strip()
+    padding = "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode(text + padding).decode("utf-8", errors="replace")
 
 
 def hex_encode(value: Any) -> str:
@@ -279,6 +299,35 @@ def regex(value: Any, pattern: str, group: int | str = 1, default: Any = None) -
         return default
 
 
+def regex_all(value: Any, pattern: str, group: int = 0) -> list[Any]:
+    matches = re.findall(pattern, _as_text(value), re.S)
+    if group <= 0:
+        return list(matches)
+    result: list[Any] = []
+    for item in matches:
+        if isinstance(item, tuple):
+            result.append(item[group - 1] if group <= len(item) else None)
+        else:
+            result.append(item)
+    return result
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def crc32(value: Any) -> int:
+    return zlib.crc32(_as_bytes(value)) & 0xFFFFFFFF
+
+
+def urljoin(base: Any, path: Any) -> str:
+    return _urljoin(_as_text(base), _as_text(path))
+
+
+def query_params(value: Any) -> dict[str, str]:
+    return dict(parse_qsl(_as_text(value), keep_blank_values=True))
+
+
 def coalesce(*values: Any) -> Any:
     for value in values:
         if value is not None and value != "":
@@ -372,12 +421,16 @@ _HELPERS: dict[str, Any] = {
     "md5": md5,
     "sha1": sha1,
     "sha256": sha256,
+    "sha384": sha384,
     "sha512": sha512,
     "hmac_sha1": hmac_sha1,
     "hmac_sha256": hmac_sha256,
     "hmac_sha512": hmac_sha512,
+    "hmac_md5": hmac_md5,
     "base64_encode": base64_encode,
     "base64_decode": base64_decode,
+    "base64url_encode": base64url_encode,
+    "base64url_decode": base64url_decode,
     "b64e": base64_encode,
     "b64d": base64_decode,
     "hex_encode": hex_encode,
@@ -394,13 +447,18 @@ _HELPERS: dict[str, Any] = {
     "jwt_decode": jwt_decode,
     "now_ms": now_ms,
     "now_ts": now_ts,
+    "now_iso": now_iso,
+    "crc32": crc32,
     "random_hex": random_hex,
     "random_int": random_int,
     "uuid4": uuid4,
+    "urljoin": urljoin,
+    "query_params": query_params,
     "json_loads": json_loads,
     "json_dumps": json_dumps,
     "json_get": json_get,
     "regex": regex,
+    "regex_all": regex_all,
     "coalesce": coalesce,
     "default": default,
     "lower": lower,

@@ -100,14 +100,15 @@ requests:
 
 | 分类 | 函数 |
 | --- | --- |
-| 哈希 | `md5` `sha1` `sha256` `sha512` `hmac_sha1(key,msg)` `hmac_sha256` `hmac_sha512` |
-| 编码 | `base64_encode` / `b64e` `base64_decode` / `b64d` `hex_encode` `hex_decode` `urlencode` `urldecode` |
+| 哈希 | `md5` `sha1` `sha256` `sha384` `sha512` `hmac_md5` `hmac_sha1` `hmac_sha256` `hmac_sha512` `crc32` |
+| 编码 | `base64_encode` / `b64e` `base64_decode` / `b64d` `base64url_encode` `base64url_decode` `hex_encode` `hex_decode` `urlencode` `urldecode` |
 | 对称加密 | `des_encrypt` `des_decrypt` `aes_encrypt` `aes_decrypt` `aes_gcm_decrypt` `xor_crypt` |
 | 非对称 | `rsa_decrypt` |
-| 其他 | `jwt_decode` `json_loads` `json_dumps` `json_get` `regex` `coalesce` `default` |
+| 其他 | `jwt_decode` `json_loads` `json_dumps` `json_get` `regex` `regex_all` `coalesce` `default` |
+| URL | `urljoin(base,path)` `query_params(query)` |
 | 文本 | `lower` `upper` `strip` `contains` `startswith` `endswith` `split` `join` `int_or` |
 | 列表 | `has_item(items,key,value)` |
-| 时间/随机 | `now_ms()` `now_ts()` `random_hex(n)` `random_int(a,b)` `uuid4()` |
+| 时间/随机 | `now_ms()` `now_ts()` `now_iso()` `random_hex(n)` `random_int(a,b)` `uuid4()` |
 | 内置 | `len` `str` `int` `float` `bool` `any` `all` `min` `max` `sum` `sorted` `list` `dict` `set` `tuple` `range` `abs` `round` `enumerate` `zip` `isinstance` |
 
 示例：
