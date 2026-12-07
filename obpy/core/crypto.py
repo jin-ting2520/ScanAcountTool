@@ -315,9 +315,10 @@ def hash_hex(value: Any, algorithm: str = "md5") -> str:
 
 
 def hmac_hex(value: Any, key: Any, algorithm: str = "sha256") -> str:
-    digest = {"sha1": hashlib.sha1, "sha256": hashlib.sha256, "sha512": hashlib.sha512}.get(
-        (algorithm or "sha256").lower().replace("-", "")
-    )
-    if digest is None:
-        raise CryptoError(f"不支持的 HMAC 算法: {algorithm}")
+    algorithm = (algorithm or "sha256").lower().replace("-", "")
+    try:
+        hashlib.new(algorithm)
+    except ValueError as exc:
+        raise CryptoError(f"不支持的 HMAC 算法: {algorithm}") from exc
+    digest = lambda data=b"": hashlib.new(algorithm, data)  # noqa: E731
     return hmac.new(to_bytes(key), to_bytes(value), digest).hexdigest()

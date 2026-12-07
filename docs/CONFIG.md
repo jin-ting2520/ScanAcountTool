@@ -100,10 +100,11 @@ requests:
 
 | 分类 | 函数 |
 | --- | --- |
-| 哈希 | `md5` `sha1` `sha256` `sha384` `sha512` `hmac_md5` `hmac_sha1` `hmac_sha256` `hmac_sha512` `crc32` |
+| 哈希 | `md5` `sha1` `sha256` `sha384` `sha512` `hash_hex(value,algorithm)` `hmac_md5` `hmac_sha1` `hmac_sha256` `hmac_sha512` `hmac_hex(key,value,algorithm)` `pbkdf2_hmac(...)` `crc32` |
 | 编码 | `base64_encode` / `b64e` `base64_decode` / `b64d` `base64url_encode` `base64url_decode` `hex_encode` `hex_decode` `urlencode` `urldecode` |
-| 对称加密 | `des_encrypt` `des_decrypt` `aes_encrypt` `aes_decrypt` `aes_gcm_decrypt` `xor_crypt` |
-| 非对称 | `rsa_decrypt` |
+| 对称加密 | `des_encrypt` `des_decrypt` `triple_des_encrypt` `triple_des_decrypt` `aes_encrypt` `aes_decrypt` `aes_gcm_decrypt` `rc4_crypt` `xor_crypt` |
+| 非对称 | `rsa_decrypt` `rsa_encrypt` |
+| 压缩 | `gzip_decompress` `zlib_decompress` |
 | 其他 | `jwt_decode` `json_loads` `json_dumps` `json_get` `regex` `regex_all` `coalesce` `default` |
 | URL | `urljoin(base,path)` `query_params(query)` |
 | 文本 | `lower` `upper` `strip` `contains` `startswith` `endswith` `split` `join` `int_or` |

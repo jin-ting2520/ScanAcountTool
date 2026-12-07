@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import hashlib
 import json
 import random
 import re
@@ -199,6 +200,34 @@ def des_encrypt(
     return _encode_output(raw, output_encoding)
 
 
+def triple_des_decrypt(
+    data: Any,
+    key: Any,
+    mode: str = "ecb",
+    iv: Any = None,
+    input_encoding: str = "hex",
+    output_encoding: str = "text",
+    padding: str = "pkcs5",
+) -> Any:
+    raw = crypto.triple_des_crypt(_decode_input(data, input_encoding), key, mode=mode, iv=iv,
+                                  decrypt=True, padding=padding)
+    return _encode_output(raw, output_encoding)
+
+
+def triple_des_encrypt(
+    data: Any,
+    key: Any,
+    mode: str = "ecb",
+    iv: Any = None,
+    input_encoding: str = "text",
+    output_encoding: str = "hex",
+    padding: str = "pkcs5",
+) -> Any:
+    raw = crypto.triple_des_crypt(_decode_input(data, input_encoding), key, mode=mode, iv=iv,
+                                  decrypt=False, padding=padding)
+    return _encode_output(raw, output_encoding)
+
+
 def aes_decrypt(
     data: Any,
     key: Any,
@@ -252,6 +281,49 @@ def rsa_decrypt(data: Any, key: Any, padding: str = "pkcs1", input_encoding: str
     result = crypto.rsa_crypt(data, key, decrypt=True, padding=padding, hash_name=hash_name,
                               input_encoding=input_encoding, output_encoding="raw")
     return _encode_output(result, output_encoding) if isinstance(result, bytes) else result
+
+
+def rsa_encrypt(data: Any, key: Any, padding: str = "pkcs1", input_encoding: str = "text",
+                output_encoding: str = "base64", hash_name: str = "sha1") -> Any:
+    result = crypto.rsa_crypt(data, key, decrypt=False, padding=padding, hash_name=hash_name,
+                              input_encoding=input_encoding, output_encoding="raw")
+    return _encode_output(result, output_encoding) if isinstance(result, bytes) else result
+
+
+def rc4_crypt(data: Any, key: Any, input_encoding: str = "text",
+              output_encoding: str = "text") -> Any:
+    raw = crypto.rc4_crypt(_decode_input(data, input_encoding), key)
+    return _encode_output(raw, output_encoding)
+
+
+def gzip_decompress(value: Any, input_encoding: str = "raw", output_encoding: str = "text") -> Any:
+    raw = crypto.gzip_decompress(_decode_input(value, input_encoding))
+    return _encode_output(raw, output_encoding)
+
+
+def zlib_decompress(value: Any, input_encoding: str = "raw", output_encoding: str = "text") -> Any:
+    raw = crypto.zlib_decompress(_decode_input(value, input_encoding))
+    return _encode_output(raw, output_encoding)
+
+
+def hash_hex(value: Any, algorithm: str = "sha256") -> str:
+    return crypto.hash_hex(value, algorithm)
+
+
+def hmac_hex(key: Any, value: Any, algorithm: str = "sha256") -> str:
+    return crypto.hmac_hex(value, key, algorithm)
+
+
+def pbkdf2_hmac(password: Any, salt: Any, iterations: int = 10000,
+                hash_name: str = "sha256", length: int = 32,
+                output_encoding: str = "hex") -> str:
+    raw = hashlib.pbkdf2_hmac(
+        str(hash_name), _as_bytes(password), _as_bytes(salt),
+        max(1, int(iterations)), dklen=max(1, int(length)),
+    )
+    if (output_encoding or "hex").lower() == "base64":
+        return base64.b64encode(raw).decode("ascii")
+    return raw.hex()
 
 
 def jwt_decode(value: Any) -> dict[str, Any]:
@@ -423,10 +495,13 @@ _HELPERS: dict[str, Any] = {
     "sha256": sha256,
     "sha384": sha384,
     "sha512": sha512,
+    "hash_hex": hash_hex,
+    "hmac_md5": hmac_md5,
     "hmac_sha1": hmac_sha1,
     "hmac_sha256": hmac_sha256,
     "hmac_sha512": hmac_sha512,
-    "hmac_md5": hmac_md5,
+    "hmac_hex": hmac_hex,
+    "pbkdf2_hmac": pbkdf2_hmac,
     "base64_encode": base64_encode,
     "base64_decode": base64_decode,
     "base64url_encode": base64url_encode,
@@ -439,11 +514,17 @@ _HELPERS: dict[str, Any] = {
     "urldecode": urldecode,
     "des_decrypt": des_decrypt,
     "des_encrypt": des_encrypt,
+    "triple_des_decrypt": triple_des_decrypt,
+    "triple_des_encrypt": triple_des_encrypt,
     "aes_decrypt": aes_decrypt,
     "aes_encrypt": aes_encrypt,
     "aes_gcm_decrypt": aes_gcm_decrypt,
-    "xor_crypt": xor_crypt,
     "rsa_decrypt": rsa_decrypt,
+    "rsa_encrypt": rsa_encrypt,
+    "rc4_crypt": rc4_crypt,
+    "gzip_decompress": gzip_decompress,
+    "zlib_decompress": zlib_decompress,
+    "xor_crypt": xor_crypt,
     "jwt_decode": jwt_decode,
     "now_ms": now_ms,
     "now_ts": now_ts,

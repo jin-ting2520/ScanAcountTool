@@ -7,6 +7,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -43,6 +44,12 @@ METHODS: list[dict[str, str]] = [
      "desc": "HMAC-SHA256(key, message)，返回十六进制"},
     {"category": "哈希", "name": "CRC32", "snippet": "${crc32(data)}",
      "desc": "CRC32 无符号整数，常用于校验参数"},
+    {"category": "哈希", "name": "自定义哈希", "snippet": "${hash_hex(data, 'sha3_256')}",
+     "desc": "hashlib 支持的任意算法，如 sha3_256 / blake2b / md4"},
+    {"category": "哈希", "name": "自定义 HMAC", "snippet": "${hmac_hex(key, data, 'sha384')}",
+     "desc": "任意 hashlib 算法的 HMAC，返回十六进制"},
+    {"category": "哈希", "name": "PBKDF2", "snippet": "${pbkdf2_hmac(password, salt, 10000, 'sha256', 32)}",
+     "desc": "PBKDF2-HMAC 派生密钥，返回 hex"},
     # 编码
     {"category": "编码", "name": "Base64 编码", "snippet": "${base64_encode(data)}",
      "desc": "UTF-8 文本 Base64 编码"},
@@ -60,6 +67,11 @@ METHODS: list[dict[str, str]] = [
      "desc": "UTF-8 字节转小写 hex"},
     {"category": "编码", "name": "HEX 解码", "snippet": "${hex_decode(data)}",
      "desc": "hex 字符串转文本"},
+    # 压缩
+    {"category": "压缩", "name": "Gzip 解压", "snippet": "${gzip_decompress(data, 'base64', 'text')}",
+     "desc": "解压 gzip 数据，输入/输出编码可调"},
+    {"category": "压缩", "name": "Zlib 解压", "snippet": "${zlib_decompress(data, 'base64', 'text')}",
+     "desc": "解压 zlib 数据，输入/输出编码可调"},
     # 加密 / 解密
     {"category": "加解密", "name": "DES 解密", "snippet": "${des_decrypt(data, key, 'ecb', '', 'hex', 'text')}",
      "desc": "DES/ECB 解密；参数依次为密文、key、mode、iv、输入编码、输出编码"},
@@ -69,10 +81,26 @@ METHODS: list[dict[str, str]] = [
      "desc": "AES-CBC/PKCS#5 解密；key 16/24/32 字节"},
     {"category": "加解密", "name": "AES-CBC 加密", "snippet": "${aes_encrypt(data, key, 'cbc', iv, 'text', 'base64')}",
      "desc": "AES-CBC/PKCS#5 加密，输出 Base64"},
+    {"category": "加解密", "name": "3DES 解密", "snippet": "${triple_des_decrypt(data, key, 'ecb', '', 'hex', 'text')}",
+     "desc": "3DES/ECB 解密；key 需要 24 字节"},
+    {"category": "加解密", "name": "3DES 加密", "snippet": "${triple_des_encrypt(data, key, 'ecb', '', 'text', 'hex')}",
+     "desc": "3DES/ECB 加密，输出 hex"},
+    {"category": "加解密", "name": "AES-ECB 解密", "snippet": "${aes_decrypt(data, key, 'ecb', '', 'base64', 'text')}",
+     "desc": "AES-ECB/PKCS#5 解密"},
+    {"category": "加解密", "name": "AES-CTR 解密", "snippet": "${aes_decrypt(data, key, 'ctr', nonce, 'base64', 'text')}",
+     "desc": "AES-CTR 解密，nonce 作为 iv 参数"},
+    {"category": "加解密", "name": "AES-CFB 解密", "snippet": "${aes_decrypt(data, key, 'cfb', iv, 'base64', 'text')}",
+     "desc": "AES-CFB 解密"},
+    {"category": "加解密", "name": "AES-OFB 解密", "snippet": "${aes_decrypt(data, key, 'ofb', iv, 'base64', 'text')}",
+     "desc": "AES-OFB 解密"},
     {"category": "加解密", "name": "AES-GCM 解密", "snippet": "${aes_gcm_decrypt(data, key, nonce, tag, 'base64', 'text')}",
      "desc": "AES-GCM 解密，tag 支持 Base64/hex"},
     {"category": "加解密", "name": "RSA 解密", "snippet": "${rsa_decrypt(data, private_key, 'pkcs1', 'base64', 'text')}",
      "desc": "RSA 私钥解密，支持 pkcs1/oaep"},
+    {"category": "加解密", "name": "RSA 加密", "snippet": "${rsa_encrypt(data, public_key, 'pkcs1', 'text', 'base64')}",
+     "desc": "RSA 公钥加密，输出 Base64"},
+    {"category": "加解密", "name": "RC4", "snippet": "${rc4_crypt(data, key, 'text', 'hex')}",
+     "desc": "RC4 对称加密/解密，输出 hex"},
     {"category": "加解密", "name": "XOR", "snippet": "${xor_crypt(data, key)}",
      "desc": "重复密钥 XOR；可在 decode 步骤里设置 key_hex/offset"},
     {"category": "加解密", "name": "JWT 解码", "snippet": "${json_dumps(jwt_decode(token))}",
@@ -184,6 +212,10 @@ class MethodsPalette(QWidget):
         self.search_edit.setPlaceholderText("搜索方法或说明…")
         self.search_edit.textChanged.connect(self.refresh)
         row.addWidget(self.search_edit, 1)
+        self.category_combo = QComboBox()
+        self.category_combo.setMinimumWidth(130)
+        self.category_combo.currentIndexChanged.connect(self.refresh)
+        row.addWidget(self.category_combo)
         if self.allow_insert:
             insert_btn = QPushButton("插入到当前输入框")
             insert_btn.setObjectName("PrimaryButton")
@@ -256,7 +288,10 @@ class MethodsPalette(QWidget):
 
     def _filtered(self) -> list[dict[str, Any]]:
         needle = self.search_edit.text().strip().lower()
+        category = self.category_combo.currentData() if hasattr(self, "category_combo") else ""
         source = self.items
+        if category:
+            source = [item for item in source if item["category"] == category]
         if not needle:
             return source
         return [
@@ -268,6 +303,23 @@ class MethodsPalette(QWidget):
     def refresh(self) -> None:
         current = self.list_widget.currentRow() if hasattr(self, "list_widget") else 0
         self.items = list(METHODS) + self._custom_items()
+        categories: list[str] = []
+        counts: dict[str, int] = {}
+        for item in self.items:
+            category = item["category"]
+            if category not in counts:
+                categories.append(category)
+                counts[category] = 0
+            counts[category] += 1
+        selected_category = self.category_combo.currentData() if hasattr(self, "category_combo") else ""
+        self.category_combo.blockSignals(True)
+        self.category_combo.clear()
+        self.category_combo.addItem("全部分类", "")
+        for category in categories:
+            self.category_combo.addItem(f"{category} ({counts[category]})", category)
+        selected_index = self.category_combo.findData(selected_category)
+        self.category_combo.setCurrentIndex(max(0, selected_index))
+        self.category_combo.blockSignals(False)
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
         for item in self._filtered():

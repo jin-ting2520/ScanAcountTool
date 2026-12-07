@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+
 import pytest
 
 from obpy.core.config import ConfigError, config_from_dict, load_config
@@ -38,6 +40,16 @@ def test_template_api_testing_helpers():
     assert eval_expr("urljoin('https://api.example.com/v1/', '../users')", {}) == \
         "https://api.example.com/users"
     assert eval_expr("regex_all('a1 b2 c3', r'[a-z](\\d)')", {}) == ["1", "2", "3"]
+    assert len(eval_expr("hash_hex('x', 'sha3_256')", {})) == 64
+    assert len(eval_expr("hmac_hex('key', 'value', 'sha384')", {})) == 96
+    assert len(eval_expr("pbkdf2_hmac('password', 'salt', 1000, 'sha256', 16)", {})) == 32
+    assert eval_expr("gzip_decompress(data, 'raw', 'text')",
+                     {"data": gzip.compress(b"hello")}) == "hello"
+    rc4 = eval_expr("rc4_crypt('hello', 'key', 'text', 'hex')", {})
+    assert eval_expr("rc4_crypt(cipher, 'key', 'hex', 'text')", {"cipher": rc4}) == "hello"
+    ciphertext = eval_expr("triple_des_encrypt('hello', '123456789012345678901234', 'ecb')", {})
+    assert eval_expr("triple_des_decrypt(ciphertext, '123456789012345678901234', 'ecb')",
+                     {"ciphertext": ciphertext}) == "hello"
 
 
 def test_template_rejects_private_access():

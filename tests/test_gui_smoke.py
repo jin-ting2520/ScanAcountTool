@@ -29,6 +29,8 @@ def test_main_window_builds():
             assert "配置列表" in window.nav_buttons[1].text()
             assert "常用方法" in window.nav_buttons[2].text()
             assert window.methods_page.palette.allow_insert is False
+            assert window.methods_page.palette.category_combo.count() >= 5
+            assert window.methods_page.palette.list_widget.count() > 40
             dialog = CustomMethodDialog(
                 CustomMethodStore(os.path.join(tmp, "custom_methods.json")),
                 parent=window,

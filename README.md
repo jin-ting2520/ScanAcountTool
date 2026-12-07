@@ -188,12 +188,14 @@ python -m obpy version
 
 顶部导航「常用方法」是独立页面，提供：
 
-- 内置方法搜索、分类和说明（哈希/HMAC、编码、加解密、JSON、正则、字符串、URL、时间随机、HTTP 断言等通用接口测试方法）；
+- 内置方法搜索、分类筛选和说明（哈希/HMAC、编码、压缩、加解密、JSON、正则、字符串、URL、时间随机、HTTP 断言等通用接口测试方法）；
 - 复制 `${...}` 片段；
 - 自定义 Python 方法的新增、编辑、删除；
 - 自定义方法默认填入一个完整示例（import、哈希、Base64、JSON、参数和异常处理）。
 
 ![常用方法页面](docs/methods.png)
+
+内置方法已通用化，不依赖白鲸 VPN；白鲸配置中的 DES key `google.c` 是目标接口专用参数，仍保留在 [configs/whitewhale_vpn.yaml](configs/whitewhale_vpn.yaml) 中，配置本身未改。
 
 ### 自定义方法
 
