@@ -37,8 +37,8 @@
 | `obpy/core/extractor.py` | JSON 路径与正则提取 |
 | `obpy/core/http_client.py` | curl_cffi 异步会话、代理 URL、错误分类、代理检测 |
 | `obpy/core/runner.py` | 单个 combo 的请求链、断言、分类、脱敏 |
-| `obpy/core/proxies.py` | 代理解析、URL 拉取、轮换池、冷却 |
-| `obpy/core/engine.py` | 并发队列、限速、重试、统计、落库 |
+| `obpy/core/proxies.py` | 代理解析（文本/JSON/API）、静态池、动态 URL 拉取、轮换冷却 |
+| `obpy/core/engine.py` | 并发队列、限速、重试、统计、落库；支持静态/动态代理 |
 | `obpy/core/storage.py` | SQLite schema、后台批量写入、查询/导出 |
 | `obpy/core/custom_methods.py` | 自定义 Python 方法持久化、执行与模板注册 |
 | `obpy/ui/config_dialogs.py` | 解析步骤、提取规则、断言/分类弹窗 |
@@ -46,6 +46,7 @@
 | `obpy/ui/methods_palette.py` | 常用方法片段面板 + 自定义方法管理 |
 | `obpy/ui/custom_method_dialog.py` | 自定义方法脚本编辑与测试 |
 | `obpy/ui/module_picker.py` | 新增模块选择（请求/解析/断言/常见方法） |
+| `obpy/ui/pages/run_page.py` | 多配置任务列表、任务级设置、实时统计/结果/日志 |
 | `obpy/ui/pages/config_studio_page.py` | 配置列表：列表/表单/源码/模块化新增/取消编辑 |
 | `obpy/ui/runner_thread.py` | asyncio 引擎放入 QThread，信号回 GUI |
 | `obpy/ui/pages/*` | 各页面 |
@@ -77,6 +78,7 @@ worker 取 combo
 - 账号请求之间不共享 cookie（每个 combo 前 `cookies.clear()`），避免串号。
 - `asyncio.Queue` 预填 combo + 每 worker 一个 `None` 哨兵；停止时 worker 检查事件后自然退出。
 - 限速器为全局令牌桶，精度到请求级；`rate_limit=0` 关闭。
+- 多配置运行时，每个配置对应一个 `RunnerThread`/`CheckEngine`，各自队列、统计和结果；共享 SQLite 结果库。
 
 ### 重试与代理
 
@@ -91,9 +93,13 @@ worker 取 combo
 2. 显式 `proxies={"http": ..., "https": ..., "all": ...}`。
 3. `socks5h://` 远端 DNS，避免本地 DNS 泄露。
 4. 失败冷却 + 轮换，不重复打一个坏代理。
-5. 可配置 `impersonate=chrome/firefox/...`，让 TLS/HTTP2 指纹更接近浏览器（注意：白鲸 App 用 OkHttp，配置默认不启用）。
+5. 可配置 `impersonate=chrome/firefox/...`，让 TLS/HTTP2 指纹更接近浏览器。
 6. 代理健康检测只访问 `proxy_check_url`，不发送账号数据。
-7. 结果中的密码、`_key`、token 等在入库/展示前脱敏。
+7. 任务级代理来源：
+   - 静态文件 / URL 列表：启动时一次性载入 `ProxyPool`；
+   - 动态 URL：`ProxyPool.fetcher` 在需要时直接请求 API，解析文本/JSON 为 `Proxy`；
+   - 默认 URL：代理池页面设置 `default_proxy_url`，任务选择默认代理时作为兜底。
+8. 结果中的密码、`_key`、token 等在入库/展示前脱敏。
 
 ## 5. 数据存储
 
@@ -125,7 +131,17 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - **结果写库异步化**：批量提交，避免 SQLite 锁等待拖慢网络协程。
 - **GUI 表格上限**：实时表 2000 行，完整数据在 SQLite 查询页。
 
-## 8. 配置列表与模块化编辑
+## 8. 多配置运行控制台
+
+- 账号 combo 是页面级共享数据源；
+- 每个配置对应一个 `RunTask`，任务表格单行显示配置、代理、并发、状态、进度和计数；
+- 选中行后左下设置该任务的代理方式、并发、重试、限速、延迟和停止策略；
+- 右侧仅展示选中任务的统计、结果和日志；
+- 「开始全部」为每个待运行任务创建独立 `RunnerThread`，共享 `ResultStore`，互不阻塞；
+- 任务代理方式：直连 / 默认代理 URL / 代理文件 / URL 列表（一次性）/ 直接请求 URL（动态）；
+- 代理池页面的 `default_proxy_url` 是运行任务「默认代理 URL」的兜底值。
+
+## 9. 配置列表与模块化编辑
 
 原「检测配置」和「配置编辑」已合并为顶部导航中的 **配置列表**：
 
@@ -146,13 +162,13 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 `assertions`/`checks`、`parsing`/`extract`、`classification`/`classify` 等别名在加载时归一化，
 这也让老配置和不同习惯的配置都能进入同一个表单。
 
-## 9. 打包
+## 10. 打包
 
 `OpenBulletPy.spec` 使用 PyInstaller 生成单文件无控制台 `dist/OpenBulletPy.exe`。
 `obpy/paths.py` 在 `sys.frozen` 时把 `APP_ROOT` 指向 exe 所在目录，数据/配置写在 exe 同级，
 首次启动会把 `_MEIPASS` 中内置的 `configs/` 示例复制到外部目录。`--smoke-test` 用于打包后自检。
 
-## 10. 限制与后续方向
+## 11. 限制与后续方向
 
 - 不解析 OpenBullet `.loli` 配置，需要手工迁移为 YAML。
 - 没有浏览器自动化/验证码识别；纯 HTTP 接口检测。

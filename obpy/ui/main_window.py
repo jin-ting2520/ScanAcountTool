@@ -186,21 +186,21 @@ class MainWindow(QMainWindow):
         if not self.studio_page.maybe_leave():
             event.ignore()
             return
-        runner = self.run_page.runner
-        if runner is not None and runner.isRunning():
+        if self.run_page.any_running():
             answer = QMessageBox.question(
-                self, "检测仍在运行", "当前检测尚未结束，确定停止并退出吗？",
+                self, "检测仍在运行", "当前仍有检测任务未结束，确定停止并退出吗？",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
-            runner.stop()
-            runner.wait(3500)
-            if runner.isRunning():
-                runner.terminate()
-                runner.wait(1000)
+            self.run_page.stop_all(wait=True)
+            for task in self.run_page.tasks:
+                runner = task.runner
+                if runner is not None and runner.isRunning():
+                    runner.terminate()
+                    runner.wait(1000)
         proxy_check = self.proxy_page.check_thread
         if proxy_check is not None and proxy_check.isRunning():
             proxy_check.cancel()

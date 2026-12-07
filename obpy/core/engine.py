@@ -12,7 +12,7 @@ from typing import Any, Callable
 from .config import Config
 from .http_client import HttpClient, HttpSettings
 from .models import CheckResult, Combo, Proxy, RequestTrace, RunStats
-from .proxies import ProxyPool
+from .proxies import ProxyPool, fetch_proxies_from_url
 from .runner import ConfigRunner
 from .storage import ResultStore
 from .util import human_duration, iso_now
@@ -93,6 +93,8 @@ class CheckEngine:
         on_stats: StatsCallback | None = None,
         on_log: LogCallback | None = None,
         on_done: DoneCallback | None = None,
+        proxy_api_url: str = "",
+        proxy_fetch_each: bool = True,
     ) -> None:
         self.config = config
         self.combos = list(combos)
@@ -103,15 +105,24 @@ class CheckEngine:
         self.on_stats = on_stats
         self.on_log = on_log
         self.on_done = on_done
+        self.proxy_api_url = proxy_api_url
 
         self.run_id = uuid.uuid4().hex
         self.runner = ConfigRunner(config)
         self.stats = RunStats(total=len(self.combos))
+        fetcher = None
+        if proxy_api_url:
+            async def _fetch() -> list[Proxy]:
+                return await fetch_proxies_from_url(proxy_api_url)
+
+            fetcher = _fetch
         self.pool = ProxyPool(
             self.proxies,
             strategy=self.settings.proxy_strategy,
             cooldown=self.settings.proxy_cooldown,
             max_per_proxy=self.settings.max_per_proxy,
+            fetcher=fetcher,
+            fetch_each=proxy_fetch_each,
         )
         self._stop_event: asyncio.Event | None = None
         self._pause_event: asyncio.Event | None = None
@@ -152,8 +163,8 @@ class CheckEngine:
     async def run(self) -> dict[str, Any]:
         if not self.combos:
             raise EngineError("没有可检测的账号")
-        if self.settings.use_proxy and not self.proxies:
-            raise EngineError("已启用代理，但代理列表为空")
+        if self.settings.use_proxy and not self.proxies and not self.proxy_api_url:
+            raise EngineError("已启用代理，但代理列表和代理 URL 都为空")
 
         self._running = True
         self._started_monotonic = time.monotonic()

@@ -6,6 +6,7 @@ import pytest
 
 from obpy.core import crypto
 from obpy.core.models import Combo, Proxy
+from obpy.core.proxies import ProxyPool, parse_proxy_lines
 from obpy.core.transforms import apply_chain
 
 
@@ -63,6 +64,39 @@ def test_proxy_rejects_invalid():
     assert Proxy.parse("not-a-proxy") is None
     assert Proxy.parse("ftp://1.2.3.4:21") is None
     assert Proxy.parse("1.2.3.4:99999") is None
+
+
+def test_proxy_json_api_formats():
+    samples = [
+        '{"proxy": "socks5://1.2.3.4:1080"}',
+        '{"data": "http://5.6.7.8:8080"}',
+        '{"data": ["socks4://9.9.9.9:1080"]}',
+        '{"ip": "1.1.1.1", "port": 3128, "type": "http"}',
+        '{"proxies": [{"ip": "2.2.2.2", "port": 1080, "scheme": "socks5"}]}',
+    ]
+    for text in samples:
+        result = parse_proxy_lines(text)
+        assert result.proxies, text
+
+
+def test_dynamic_proxy_pool_fetches_on_demand():
+    import asyncio
+
+    proxy = Proxy.parse("http://127.0.0.1:1")
+    assert proxy is not None
+
+    async def run():
+        async def fetch():
+            return [proxy]
+
+        pool = ProxyPool([], fetcher=fetch, fetch_each=True)
+        acquired = await pool.acquire(wait=False)
+        assert acquired is not None
+        assert acquired.key == proxy.key
+        await pool.release(acquired, ok=True)
+        assert pool.stats()["total"] == 1
+
+    asyncio.run(run())
 
 
 def test_combo_parse():

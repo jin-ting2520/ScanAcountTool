@@ -22,6 +22,7 @@ class AppSettings:
     save_invalid: bool = False
     stop_on_hit: bool = False
     proxy_check_url: str = "https://api.ipify.org?format=json"
+    default_proxy_url: str = ""
     last_config: str = ""
     last_combo: str = ""
     last_proxy: str = ""

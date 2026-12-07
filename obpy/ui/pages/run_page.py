@@ -1,25 +1,35 @@
-"""运行控制台页面。"""
+"""运行控制台：多配置任务、单行任务列表、任务详情与实时结果。"""
 
 from __future__ import annotations
 
-import shutil
+import time
+import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFrame,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QTableView,
@@ -31,7 +41,7 @@ from ...core.combos import load_combos
 from ...core.config import ConfigError, load_config
 from ...core.engine import EngineSettings
 from ...core.models import Proxy
-from ...core.proxies import parse_proxy_lines
+from ...core.proxies import fetch_text, load_proxies, parse_proxy_lines
 from ...paths import CONFIG_DIR, DATA_DIR
 from ...settings import AppSettings
 from ..models import ResultTableModel
@@ -39,7 +49,201 @@ from ..runner_thread import FetchTextThread, RunnerThread
 from ..state import AppState
 from ..theme import COLORS
 from ..widgets import Badge, Card, LogView, StatCard
-from ...core.util import safe_filename
+
+PROXY_MODES = [
+    ("直连（不使用代理）", "none"),
+    ("默认代理 URL（代理池）", "default"),
+    ("代理文件", "file"),
+    ("URL 列表（导入一次）", "url_list"),
+    ("直接请求 URL（动态）", "url_api"),
+]
+_PROXY_LABELS = {value: label for label, value in PROXY_MODES}
+_STATUS_COLORS = {
+    "运行中": COLORS["green"],
+    "停止中": COLORS["amber"],
+    "已完成": COLORS["cyan"],
+    "已停止": COLORS["muted"],
+    "错误": COLORS["red"],
+    "待运行": COLORS["muted"],
+}
+
+
+@dataclass
+class RunTask:
+    config_path: str
+    config_name: str
+    settings: EngineSettings
+    proxy_mode: str = "none"
+    proxy_source: str = ""
+    proxies: list[Proxy] = field(default_factory=list)
+    status: str = "待运行"
+    stats: dict[str, Any] = field(default_factory=dict)
+    results: list[dict[str, Any]] = field(default_factory=list)
+    logs: list[str] = field(default_factory=list)
+    runner: RunnerThread | None = None
+    run_id: str = ""
+    error: str = ""
+    combo_count: int = 0
+
+    @property
+    def running(self) -> bool:
+        return self.runner is not None and self.runner.isRunning()
+
+    @property
+    def progress(self) -> float:
+        try:
+            return float(self.stats.get("progress", 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def proxy_label(self) -> str:
+        if self.proxy_mode == "none":
+            return "直连"
+        source = self.proxy_source.strip()
+        if self.proxy_mode == "default":
+            return "默认 URL" + (f" · {_short_url(source)}" if source else "")
+        if self.proxy_mode == "file":
+            return f"文件 · {Path(source).name}" if source else "文件（未选择）"
+        if self.proxy_mode == "url_list":
+            return "URL 列表" + (f" · {_short_url(source)}" if source else "")
+        if self.proxy_mode == "url_api":
+            return "动态 URL" + (f" · {_short_url(source)}" if source else "")
+        return _PROXY_LABELS.get(self.proxy_mode, self.proxy_mode)
+
+
+def _short_url(value: str, limit: int = 38) -> str:
+    value = str(value or "")
+    if len(value) <= limit:
+        return value
+    return value[: limit - 1] + "…"
+
+
+class TaskTableModel(QAbstractTableModel):
+    COLUMNS = ["配置", "账号", "代理", "并发", "状态", "进度", "付费", "免费", "无效", "错误", "速度"]
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.tasks: list[RunTask] = []
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
+        return 0 if parent.isValid() else len(self.tasks)
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
+        return 0 if parent.isValid() else len(self.COLUMNS)
+
+    def headerData(self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole):  # noqa: N802
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
+            return self.COLUMNS[section]
+        return None
+
+    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
+        if not index.isValid() or not (0 <= index.row() < len(self.tasks)):
+            return None
+        task = self.tasks[index.row()]
+        stats = task.stats or {}
+        column = index.column()
+        if role == Qt.ItemDataRole.DisplayRole:
+            if column == 0:
+                return task.config_name
+            if column == 1:
+                return str(task.combo_count)
+            if column == 2:
+                return task.proxy_label()
+            if column == 3:
+                return str(task.settings.concurrency)
+            if column == 4:
+                return task.status
+            if column == 5:
+                return f"{task.progress:.0f}%"
+            if column == 6:
+                return str(stats.get("paid", 0))
+            if column == 7:
+                return str(stats.get("free", 0))
+            if column == 8:
+                return str(stats.get("invalid", 0))
+            if column == 9:
+                return str(stats.get("error", 0))
+            if column == 10:
+                return f"{float(stats.get('cpm', 0)):.0f}/min"
+        elif role == Qt.ItemDataRole.ForegroundRole:
+            if column == 4:
+                return QColor(_STATUS_COLORS.get(task.status, COLORS["text"]))
+            if column in (1, 3, 5, 6, 7, 8, 9, 10):
+                return QColor(COLORS["muted"])
+        elif role == Qt.ItemDataRole.TextAlignmentRole and column in (1, 3, 4, 5, 6, 7, 8, 9, 10):
+            return int(Qt.AlignmentFlag.AlignCenter)
+        elif role == Qt.ItemDataRole.ToolTipRole:
+            return task.error or f"{task.config_path}\n{task.proxy_label()}"
+        elif role == Qt.ItemDataRole.UserRole:
+            return task
+        return None
+
+    def set_tasks(self, tasks: list[RunTask]) -> None:
+        self.beginResetModel()
+        self.tasks = list(tasks)
+        self.endResetModel()
+
+    def add_task(self, task: RunTask) -> None:
+        self.beginInsertRows(QModelIndex(), len(self.tasks), len(self.tasks))
+        self.tasks.append(task)
+        self.endInsertRows()
+
+    def remove_task(self, task: RunTask) -> None:
+        try:
+            row = self.tasks.index(task)
+        except ValueError:
+            return
+        self.beginRemoveRows(QModelIndex(), row, row)
+        self.tasks.pop(row)
+        self.endRemoveRows()
+
+    def update_task(self, task: RunTask) -> None:
+        try:
+            row = self.tasks.index(task)
+        except ValueError:
+            return
+        self.dataChanged.emit(self.index(row, 0), self.index(row, len(self.COLUMNS) - 1))
+
+    def task_at(self, row: int) -> RunTask | None:
+        return self.tasks[row] if 0 <= row < len(self.tasks) else None
+
+
+class AddTasksDialog(QDialog):
+    def __init__(self, configs: list[dict[str, Any]], existing: set[str], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("添加运行任务")
+        self.resize(560, 480)
+        layout = QVBoxLayout(self)
+        hint = QLabel("勾选要同时运行的配置；每个配置一行，任务之间相互独立。")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.list_widget = QListWidget()
+        for item in configs:
+            if not item.get("ok"):
+                continue
+            path = str(item["path"])
+            if path in existing:
+                continue
+            entry = QListWidgetItem(f"{item.get('name')}  ·  {item.get('requests', 0)} 请求")
+            entry.setData(Qt.ItemDataRole.UserRole, path)
+            entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            entry.setCheckState(Qt.CheckState.Unchecked)
+            entry.setToolTip(str(path))
+            self.list_widget.addItem(entry)
+        layout.addWidget(self.list_widget, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_paths(self) -> list[str]:
+        paths = []
+        for row in range(self.list_widget.count()):
+            item = self.list_widget.item(row)
+            if item.checkState() == Qt.CheckState.Checked:
+                paths.append(str(item.data(Qt.ItemDataRole.UserRole)))
+        return paths
 
 
 class RunPage(QWidget):
@@ -49,200 +253,256 @@ class RunPage(QWidget):
         super().__init__(parent)
         self.state = state
         self.settings: AppSettings = state.settings
-        self.runner: RunnerThread | None = None
+        self.tasks: list[RunTask] = []
+        self.current_task: RunTask | None = None
+        self._detail_loading = False
         self._fetch_thread: FetchTextThread | None = None
+        self._proxy_test_thread: FetchTextThread | None = None
         self._build_ui()
-        self.state.configs_changed.connect(self.refresh_configs)
         self.state.combos_changed.connect(self._on_combos_changed)
-        self.state.proxies_changed.connect(self._on_proxies_changed)
-        self.refresh_configs()
+        self.state.configs_changed.connect(self._on_configs_changed)
         self._restore_settings()
+        self._update_task_count()
+        self._clear_detail()
 
-    # ------------------------------------------------------------------ UI
+    # ------------------------------------------------------------------ 布局
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 18)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
         header = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(2)
         title = QLabel("运行控制台")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("导入配置与 combo，设置并发和代理，一键开始接口检测")
+        subtitle = QLabel("多配置同时运行；每行一个配置，点击行查看该任务的代理、参数和结果")
         subtitle.setObjectName("PageSub")
         titles.addWidget(title)
         titles.addWidget(subtitle)
         header.addLayout(titles)
         header.addStretch(1)
-        self.run_badge = Badge("待机", "muted")
+        self.run_badge = Badge("就绪", "muted")
         header.addWidget(self.run_badge)
         root.addLayout(header)
 
-        # 配置
-        config_card = Card("接口配置", "支持 YAML / JSON")
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.config_combo = QComboBox()
-        self.config_combo.setMinimumWidth(320)
-        self.config_combo.currentIndexChanged.connect(self._config_changed)
-        row.addWidget(self.config_combo, 1)
-        refresh_btn = QPushButton("刷新")
-        refresh_btn.setObjectName("GhostButton")
-        refresh_btn.clicked.connect(self.state.refresh_configs)
-        row.addWidget(refresh_btn)
-        import_btn = QPushButton("导入配置")
-        import_btn.setObjectName("GhostButton")
-        import_btn.clicked.connect(self._import_config)
-        row.addWidget(import_btn)
-        config_card.add_layout(row)
-        self.config_info = QLabel("—")
-        self.config_info.setObjectName("Tiny")
-        self.config_info.setWordWrap(True)
-        config_card.add(self.config_info)
-        root.addWidget(config_card)
-
-        # 数据源 + 参数
-        middle = QHBoxLayout()
-        middle.setSpacing(12)
-
-        source_card = Card("数据源")
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-        grid.addWidget(self._label("账号文件"), 0, 0)
+        combo_card = Card("账号数据源", "同一批 combo 会应用到所有任务")
+        combo_row = QHBoxLayout()
         self.combo_line = QLineEdit()
-        self.combo_line.setPlaceholderText("选择 user:pass 文件，或从「账号」页导入")
+        self.combo_line.setPlaceholderText("选择 user:pass 文件；所有任务共用")
         self.combo_line.editingFinished.connect(self._combo_path_edited)
-        grid.addWidget(self.combo_line, 0, 1)
-        combo_browse = QPushButton("浏览")
-        combo_browse.setObjectName("GhostButton")
-        combo_browse.clicked.connect(self._browse_combos)
-        grid.addWidget(combo_browse, 0, 2)
+        combo_row.addWidget(self.combo_line, 1)
+        browse_btn = QPushButton("浏览")
+        browse_btn.setObjectName("GhostButton")
+        browse_btn.clicked.connect(self._browse_combos)
+        combo_row.addWidget(browse_btn)
         self.combo_count = QLabel("未加载账号")
         self.combo_count.setObjectName("Tiny")
-        grid.addWidget(self.combo_count, 1, 1, 1, 2)
+        combo_row.addWidget(self.combo_count)
+        combo_card.add_layout(combo_row)
+        root.addWidget(combo_card)
 
-        grid.addWidget(self._label("代理列表"), 2, 0)
-        self.proxy_line = QLineEdit()
-        self.proxy_line.setPlaceholderText("http / socks4 / socks5 代理文件；留空则使用代理页导入结果")
-        self.proxy_line.editingFinished.connect(self._proxy_path_edited)
-        grid.addWidget(self.proxy_line, 2, 1)
-        proxy_browse = QPushButton("浏览")
-        proxy_browse.setObjectName("GhostButton")
-        proxy_browse.clicked.connect(self._browse_proxies)
-        grid.addWidget(proxy_browse, 2, 2)
-        proxy_url_btn = QPushButton("URL 导入")
-        proxy_url_btn.setObjectName("GhostButton")
-        proxy_url_btn.clicked.connect(self._import_proxy_url)
-        grid.addWidget(proxy_url_btn, 2, 3)
-        self.proxy_count = QLabel("未加载代理")
-        self.proxy_count.setObjectName("Tiny")
-        grid.addWidget(self.proxy_count, 3, 1, 1, 3)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        add_btn = QPushButton("＋ 添加配置")
+        add_btn.setObjectName("PrimaryButton")
+        add_btn.clicked.connect(self.add_configs)
+        self.start_all_btn = QPushButton("▶ 开始全部")
+        self.start_all_btn.setObjectName("PrimaryButton")
+        self.start_all_btn.clicked.connect(self.start_all)
+        self.stop_all_btn = QPushButton("■ 停止全部")
+        self.stop_all_btn.setObjectName("DangerButton")
+        self.stop_all_btn.clicked.connect(self.stop_all)
+        self.stop_all_btn.setEnabled(False)
+        remove_btn = QPushButton("移除当前任务")
+        remove_btn.setObjectName("GhostButton")
+        remove_btn.clicked.connect(self.remove_current_task)
+        self.task_hint = QLabel("还没有任务，点击「＋ 添加配置」")
+        self.task_hint.setObjectName("Tiny")
+        toolbar.addWidget(add_btn)
+        toolbar.addWidget(self.start_all_btn)
+        toolbar.addWidget(self.stop_all_btn)
+        toolbar.addWidget(remove_btn)
+        toolbar.addSpacing(6)
+        toolbar.addWidget(self.task_hint, 1)
+        root.addLayout(toolbar)
 
-        self.proxy_toggle = QCheckBox("启用代理（关闭时直连，存在 IP 暴露风险）")
-        self.proxy_toggle.toggled.connect(self._proxy_toggled)
-        grid.addWidget(self.proxy_toggle, 4, 1, 1, 3)
-        source_card.add_layout(grid)
-        middle.addWidget(source_card, 3)
+        self.main_splitter = QSplitter(Qt.Orientation.Vertical)
+        tasks_card = Card("运行任务", "单行显示，点击选择任务")
+        self.task_model = TaskTableModel(self)
+        self.task_table = QTableView()
+        self.task_table.setModel(self.task_model)
+        self.task_table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self.task_table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+        self.task_table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        self.task_table.setAlternatingRowColors(True)
+        self.task_table.verticalHeader().setVisible(False)
+        self.task_table.setMinimumHeight(150)
+        header_view = self.task_table.horizontalHeader()
+        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column, width in ((1, 60), (2, 220), (3, 60), (4, 80), (5, 65),
+                              (6, 55), (7, 55), (8, 55), (9, 55), (10, 85)):
+            header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+            header_view.resizeSection(column, width)
+        self.task_table.selectionModel().currentRowChanged.connect(self._select_task)
+        tasks_card.add(self.task_table, 1)
+        self.main_splitter.addWidget(tasks_card)
 
-        options_card = Card("运行参数")
-        ogrid = QGridLayout()
-        ogrid.setHorizontalSpacing(8)
-        ogrid.setVerticalSpacing(7)
+        detail = QWidget()
+        detail_layout = QHBoxLayout(detail)
+        detail_layout.setContentsMargins(0, 0, 0, 0)
+        detail_layout.setSpacing(10)
+
+        # 左：任务设置
+        settings_card = Card("任务设置")
+        settings_scroll = QScrollArea()
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        settings_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        settings_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        settings_scroll.viewport().setStyleSheet("background: transparent;")
+        settings_content = QWidget()
+        settings_content.setObjectName("SettingsContent")
+        settings_content.setStyleSheet("background: transparent;")
+        settings_layout = QVBoxLayout(settings_content)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
+        settings_layout.setSpacing(9)
+        self.task_name_label = QLabel("未选择任务")
+        self.task_name_label.setObjectName("ValueSmall")
+        self.task_path_label = QLabel("—")
+        self.task_path_label.setObjectName("Tiny")
+        self.task_path_label.setWordWrap(True)
+        settings_layout.addWidget(self.task_name_label)
+        settings_layout.addWidget(self.task_path_label)
+
+        proxy_group = QGroupBox("代理")
+        proxy_layout = QGridLayout(proxy_group)
+        proxy_layout.setHorizontalSpacing(6)
+        proxy_layout.setVerticalSpacing(7)
+        self.proxy_mode_combo = QComboBox()
+        for label, value in PROXY_MODES:
+            self.proxy_mode_combo.addItem(label, value)
+        self.proxy_mode_combo.currentIndexChanged.connect(self._on_proxy_mode_changed)
+        self.proxy_source_edit = QLineEdit()
+        self.proxy_source_edit.textChanged.connect(self._on_proxy_source_changed)
+        self.proxy_browse_btn = QPushButton("文件…")
+        self.proxy_browse_btn.setObjectName("GhostButton")
+        self.proxy_browse_btn.clicked.connect(self._browse_proxy_source)
+        self.proxy_default_btn = QPushButton("使用默认 URL")
+        self.proxy_default_btn.setObjectName("GhostButton")
+        self.proxy_default_btn.clicked.connect(self._use_default_proxy_url)
+        self.proxy_test_btn = QPushButton("测试/加载")
+        self.proxy_test_btn.setObjectName("GhostButton")
+        self.proxy_test_btn.clicked.connect(self._test_proxy_source)
+        proxy_layout.addWidget(QLabel("方式"), 0, 0)
+        proxy_layout.addWidget(self.proxy_mode_combo, 0, 1, 1, 3)
+        proxy_layout.addWidget(QLabel("来源"), 1, 0)
+        proxy_layout.addWidget(self.proxy_source_edit, 1, 1, 1, 3)
+        row = QHBoxLayout()
+        row.addWidget(self.proxy_browse_btn)
+        row.addWidget(self.proxy_default_btn)
+        row.addWidget(self.proxy_test_btn)
+        row.addStretch(1)
+        proxy_layout.addLayout(row, 2, 1, 1, 3)
+        self.proxy_status = QLabel("直连")
+        self.proxy_status.setObjectName("Tiny")
+        self.proxy_status.setWordWrap(True)
+        proxy_layout.addWidget(self.proxy_status, 3, 0, 1, 4)
+        settings_layout.addWidget(proxy_group)
+
+        settings_group = QGroupBox("运行参数")
+        sgrid = QGridLayout(settings_group)
+        sgrid.setHorizontalSpacing(6)
+        sgrid.setVerticalSpacing(7)
         self.concurrency_spin = QSpinBox()
         self.concurrency_spin.setRange(1, 2000)
-        self.concurrency_spin.setValue(20)
-        self.concurrency_spin.setToolTip("同时执行的账号数量；受目标站点承受能力限制")
-        ogrid.addWidget(self._label("并发数"), 0, 0)
-        ogrid.addWidget(self.concurrency_spin, 0, 1)
         self.strategy_combo = QComboBox()
-        self.strategy_combo.addItem("轮询", "round_robin")
-        self.strategy_combo.addItem("随机", "random")
-        self.strategy_combo.addItem("粘性（按账号）", "sticky")
-        self.strategy_combo.addItem("最少使用", "least_used")
-        self.strategy_combo.addItem("最少失败", "least_fail")
-        ogrid.addWidget(self._label("代理轮换"), 0, 2)
-        ogrid.addWidget(self.strategy_combo, 0, 3)
+        for label, value in [("轮询", "round_robin"), ("随机", "random"), ("粘性", "sticky"),
+                             ("最少使用", "least_used"), ("最少失败", "least_fail")]:
+            self.strategy_combo.addItem(label, value)
         self.retries_spin = QSpinBox()
         self.retries_spin.setRange(0, 10)
-        self.retries_spin.setValue(1)
-        ogrid.addWidget(self._label("失败重试"), 1, 0)
-        ogrid.addWidget(self.retries_spin, 1, 1)
         self.rate_spin = QDoubleSpinBox()
         self.rate_spin.setRange(0, 5000)
         self.rate_spin.setDecimals(1)
         self.rate_spin.setSpecialValueText("不限")
-        self.rate_spin.setValue(0)
-        self.rate_spin.setToolTip("全局每秒请求数上限；0 表示不限制")
-        ogrid.addWidget(self._label("限速/秒"), 1, 2)
-        ogrid.addWidget(self.rate_spin, 1, 3)
         self.delay_min_spin = QDoubleSpinBox()
         self.delay_min_spin.setRange(0, 120)
         self.delay_min_spin.setDecimals(2)
-        self.delay_min_spin.setValue(0)
-        ogrid.addWidget(self._label("延迟最小"), 2, 0)
-        ogrid.addWidget(self.delay_min_spin, 2, 1)
         self.delay_max_spin = QDoubleSpinBox()
         self.delay_max_spin.setRange(0, 120)
         self.delay_max_spin.setDecimals(2)
-        self.delay_max_spin.setValue(0)
-        ogrid.addWidget(self._label("延迟最大"), 2, 2)
-        ogrid.addWidget(self.delay_max_spin, 2, 3)
-        self.save_invalid_check = QCheckBox("保存无效/错误结果")
-        ogrid.addWidget(self.save_invalid_check, 3, 0, 1, 2)
-        self.stop_on_hit_check = QCheckBox("命中付费即停止")
-        ogrid.addWidget(self.stop_on_hit_check, 3, 2, 1, 2)
-        options_card.add_layout(ogrid)
-        middle.addWidget(options_card, 2)
-        root.addLayout(middle)
+        self.save_invalid_check = QCheckBox("保存无效/错误")
+        self.stop_on_hit_check = QCheckBox("命中付费即停")
+        sgrid.addWidget(QLabel("并发"), 0, 0)
+        sgrid.addWidget(self.concurrency_spin, 0, 1)
+        sgrid.addWidget(QLabel("轮换"), 0, 2)
+        sgrid.addWidget(self.strategy_combo, 0, 3)
+        sgrid.addWidget(QLabel("重试"), 1, 0)
+        sgrid.addWidget(self.retries_spin, 1, 1)
+        sgrid.addWidget(QLabel("限速/秒"), 1, 2)
+        sgrid.addWidget(self.rate_spin, 1, 3)
+        sgrid.addWidget(QLabel("延迟最小"), 2, 0)
+        sgrid.addWidget(self.delay_min_spin, 2, 1)
+        sgrid.addWidget(QLabel("延迟最大"), 2, 2)
+        sgrid.addWidget(self.delay_max_spin, 2, 3)
+        sgrid.addWidget(self.save_invalid_check, 3, 0, 1, 2)
+        sgrid.addWidget(self.stop_on_hit_check, 3, 2, 1, 2)
+        settings_layout.addWidget(settings_group)
+        settings_layout.addStretch(1)
 
         actions = QHBoxLayout()
-        actions.setSpacing(8)
-        self.start_btn = QPushButton("▶  开始检测")
-        self.start_btn.setObjectName("PrimaryButton")
-        self.start_btn.clicked.connect(self.start_run)
-        self.pause_btn = QPushButton("⏸  暂停")
-        self.pause_btn.setObjectName("GhostButton")
-        self.pause_btn.setEnabled(False)
-        self.pause_btn.clicked.connect(self._toggle_pause)
-        self.stop_btn = QPushButton("■  停止")
-        self.stop_btn.setObjectName("DangerButton")
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self.stop_run)
-        self.status_label = QLabel("等待开始")
-        self.status_label.setObjectName("Muted")
-        actions.addWidget(self.start_btn)
-        actions.addWidget(self.pause_btn)
-        actions.addWidget(self.stop_btn)
-        actions.addSpacing(8)
-        actions.addWidget(self.status_label, 1)
-        root.addLayout(actions)
+        self.task_start_btn = QPushButton("▶ 启动")
+        self.task_start_btn.setObjectName("PrimaryButton")
+        self.task_start_btn.clicked.connect(self.start_current_task)
+        self.task_pause_btn = QPushButton("⏸ 暂停")
+        self.task_pause_btn.setObjectName("GhostButton")
+        self.task_pause_btn.clicked.connect(self.toggle_pause_current)
+        self.task_stop_btn = QPushButton("■ 停止")
+        self.task_stop_btn.setObjectName("DangerButton")
+        self.task_stop_btn.clicked.connect(self.stop_current_task)
+        actions.addWidget(self.task_start_btn)
+        actions.addWidget(self.task_pause_btn)
+        actions.addWidget(self.task_stop_btn)
+        self.detail_status = QLabel("")
+        self.detail_status.setObjectName("Tiny")
+        self.detail_status.setWordWrap(True)
+        settings_scroll.setWidget(settings_content)
+        settings_card.add(settings_scroll, 1)
+        settings_card.add_layout(actions)
+        settings_card.add(self.detail_status)
+        detail_layout.addWidget(settings_card, 0)
 
-        stats = QHBoxLayout()
-        stats.setSpacing(10)
+        # 右：统计 + 结果 + 日志
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+        stats_row = QHBoxLayout()
+        stats_row.setSpacing(8)
         self.stat_done = StatCard("已检测", COLORS["accent"])
         self.stat_paid = StatCard("有效付费", COLORS["green"])
         self.stat_free = StatCard("免费无效", COLORS["amber"])
         self.stat_fail = StatCard("失败", COLORS["red"])
         self.stat_speed = StatCard("速度", COLORS["cyan"])
         for card in (self.stat_done, self.stat_paid, self.stat_free, self.stat_fail, self.stat_speed):
-            stats.addWidget(card, 1)
-        root.addLayout(stats)
-
+            stats_row.addWidget(card, 1)
+        right_layout.addLayout(stats_row)
         progress_row = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        self.progress_label = QLabel("0 / 0")
+        self.progress_label = QLabel("—")
         self.progress_label.setObjectName("Tiny")
         progress_row.addWidget(self.progress, 1)
         progress_row.addWidget(self.progress_label)
-        root.addLayout(progress_row)
+        right_layout.addLayout(progress_row)
 
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        results_card = Card("实时结果", "最近 2000 条")
+        result_splitter = QSplitter(Qt.Orientation.Vertical)
+        result_card = Card("任务结果", "最近 2000 条")
         self.result_model = ResultTableModel(self)
         self.result_table = QTableView()
         self.result_table.setModel(self.result_model)
@@ -250,155 +510,59 @@ class RunPage(QWidget):
         self.result_table.verticalHeader().setVisible(False)
         self.result_table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.result_table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
-        header_view = self.result_table.horizontalHeader()
-        header_view.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        header_view.resizeSection(1, 110)
-        header_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header_view.resizeSection(2, 100)
-        header_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        header_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        header_view.resizeSection(4, 140)
-        header_view.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-        header_view.resizeSection(5, 80)
-        header_view.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
-        header_view.resizeSection(6, 130)
-        results_card.add(self.result_table, 1)
-        splitter.addWidget(results_card)
-
-        log_card = Card("运行日志")
+        result_header = self.result_table.horizontalHeader()
+        result_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        result_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        result_header.resizeSection(1, 100)
+        result_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        result_header.resizeSection(2, 95)
+        result_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        result_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        result_header.resizeSection(4, 130)
+        result_header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        result_header.resizeSection(5, 75)
+        result_header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
+        result_header.resizeSection(6, 120)
+        result_card.add(self.result_table, 1)
+        result_splitter.addWidget(result_card)
+        log_card = Card("任务日志")
         self.log_view = LogView()
-        self.log_view.setMinimumHeight(110)
+        self.log_view.setMinimumHeight(90)
         log_card.add(self.log_view, 1)
-        splitter.addWidget(log_card)
-        splitter.setSizes([420, 170])
-        root.addWidget(splitter, 1)
+        result_splitter.addWidget(log_card)
+        result_splitter.setSizes([420, 120])
+        right_layout.addWidget(result_splitter, 1)
+        detail_layout.addWidget(right, 1)
 
-    @staticmethod
-    def _label(text: str) -> QLabel:
-        label = QLabel(text)
-        label.setObjectName("Muted")
-        label.setMinimumWidth(64)
-        return label
+        self.main_splitter.addWidget(detail)
+        self.main_splitter.setSizes([185, 680])
+        root.addWidget(self.main_splitter, 1)
 
-    # ------------------------------------------------------------ 设置恢复
+        self._connect_detail_signals()
+        self._set_detail_enabled(False)
+
+    def _connect_detail_signals(self) -> None:
+        for widget in (self.concurrency_spin, self.retries_spin):
+            widget.valueChanged.connect(self._on_detail_changed)
+        self.strategy_combo.currentIndexChanged.connect(self._on_detail_changed)
+        self.rate_spin.valueChanged.connect(self._on_detail_changed)
+        self.delay_min_spin.valueChanged.connect(self._on_detail_changed)
+        self.delay_max_spin.valueChanged.connect(self._on_detail_changed)
+        self.save_invalid_check.toggled.connect(self._on_detail_changed)
+        self.stop_on_hit_check.toggled.connect(self._on_detail_changed)
+
+    # ------------------------------------------------------------------ 账号 / 设置恢复
 
     def _restore_settings(self) -> None:
-        s = self.settings
-        self.concurrency_spin.setValue(max(1, min(2000, s.concurrency)))
-        self.retries_spin.setValue(max(0, min(10, s.retries)))
-        self.rate_spin.setValue(max(0.0, s.rate_limit))
-        self.delay_min_spin.setValue(max(0.0, s.delay_min))
-        self.delay_max_spin.setValue(max(0.0, s.delay_max))
-        self.save_invalid_check.setChecked(s.save_invalid)
-        self.stop_on_hit_check.setChecked(s.stop_on_hit)
-        index = self.strategy_combo.findData(s.proxy_strategy)
-        if index >= 0:
-            self.strategy_combo.setCurrentIndex(index)
-        self.proxy_toggle.setChecked(s.use_proxy)
-        if s.last_combo and Path(s.last_combo).exists():
-            self.combo_line.setText(s.last_combo)
-        if s.last_proxy and Path(s.last_proxy).exists():
-            self.proxy_line.setText(s.last_proxy)
-        self._update_counts()
+        if self.settings.last_combo and Path(self.settings.last_combo).exists():
+            self.combo_line.setText(self.settings.last_combo)
+        self._update_combo_label()
 
-    def _save_settings(self) -> None:
-        s = self.settings
-        s.concurrency = self.concurrency_spin.value()
-        s.retries = self.retries_spin.value()
-        s.rate_limit = self.rate_spin.value()
-        s.delay_min = self.delay_min_spin.value()
-        s.delay_max = self.delay_max_spin.value()
-        s.save_invalid = self.save_invalid_check.isChecked()
-        s.stop_on_hit = self.stop_on_hit_check.isChecked()
-        s.use_proxy = self.proxy_toggle.isChecked()
-        s.proxy_strategy = self.strategy_combo.currentData()
-        path = self.selected_config_path()
-        if path:
-            s.last_config = str(path)
-        s.last_combo = self.combo_line.text().strip()
-        s.last_proxy = self.proxy_line.text().strip()
-        s.save()
-
-    # ------------------------------------------------------------ 配置列表
-
-    def refresh_configs(self) -> None:
-        current = self.settings.last_config
-        self.config_combo.blockSignals(True)
-        self.config_combo.clear()
-        for item in self.state.configs:
-            suffix = "" if item.get("ok") else "（配置错误）"
-            self.config_combo.addItem(f"{item['name']}{suffix}", str(item["path"]))
-            index = self.config_combo.count() - 1
-            if item.get("error"):
-                self.config_combo.setItemData(index, item["error"], Qt.ItemDataRole.ToolTipRole)
-        self.config_combo.blockSignals(False)
-        if current:
-            index = self.config_combo.findData(current)
-            if index >= 0:
-                self.config_combo.setCurrentIndex(index)
-        if self.config_combo.count() == 0:
-            self.config_info.setText("尚未发现配置，请点击「导入配置」添加 YAML/JSON 配置。")
+    def _update_combo_label(self) -> None:
+        if self.state.combos:
+            self.combo_count.setText(f"{len(self.state.combos)} 个账号")
         else:
-            self._config_changed(self.config_combo.currentIndex())
-
-    def _config_changed(self, index: int) -> None:
-        path = self.selected_config_path()
-        if not path:
-            self.config_info.setText("—")
-            return
-        item = self.state.config_by_path(path)
-        if item is None:
-            self.config_info.setText(str(path))
-            return
-        if not item.get("ok"):
-            self.config_info.setText(f"⚠ {item.get('error', '配置无法解析')}")
-            return
-        text = f"{item.get('description', '')}".strip()
-        if len(text) > 240:
-            text = text[:240] + "…"
-        self.config_info.setText(
-            f"请求 {item.get('requests', 0)} 个 · 标签 {', '.join(item.get('tags') or []) or '—'}"
-            + (f"\n{text}" if text else "")
-        )
-        self.settings.last_config = str(path)
-
-    def selected_config_path(self) -> str:
-        data = self.config_combo.currentData()
-        return str(data) if data else ""
-
-    def select_config(self, path: str) -> None:
-        index = self.config_combo.findData(str(path))
-        if index >= 0:
-            self.config_combo.setCurrentIndex(index)
-            self.settings.last_config = str(path)
-            self.settings.save()
-
-    def _import_config(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "导入接口配置", str(CONFIG_DIR),
-                                              "配置 (*.yaml *.yml *.json);;所有文件 (*)")
-        if not path:
-            return
-        try:
-            config = load_config(path)
-        except ConfigError as exc:
-            QMessageBox.critical(self, "配置无效", str(exc))
-            return
-        target = CONFIG_DIR / f"{safe_filename(config.name, Path(path).stem)}.yaml"
-        if Path(path).resolve() != target.resolve():
-            try:
-                shutil.copyfile(path, target)
-            except OSError as exc:
-                QMessageBox.critical(self, "导入失败", str(exc))
-                return
-        self.state.refresh_configs()
-        index = self.config_combo.findData(str(target))
-        if index >= 0:
-            self.config_combo.setCurrentIndex(index)
-        self.settings.last_config = str(target)
-        self.settings.save()
-
-    # ------------------------------------------------------------ 账号/代理
+            self.combo_count.setText("未加载账号")
 
     def _browse_combos(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择账号文件", str(DATA_DIR),
@@ -421,190 +585,531 @@ class RunPage(QWidget):
         self.combo_line.setText(path)
         self.settings.last_combo = path
         self.combo_count.setText(
-            f"已加载 {result.count} 个账号  ·  重复 {result.duplicates}  ·  非法行 {result.invalid}"
+            f"{result.count} 个账号 · 重复 {result.duplicates} · 非法 {result.invalid}"
         )
+        self._on_combos_changed()
 
-    def _browse_proxies(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择代理文件", str(DATA_DIR),
-                                              "文本 (*.txt *.json *.csv);;所有文件 (*)")
-        if path:
-            self._load_proxies(path)
-
-    def _proxy_path_edited(self) -> None:
-        path = self.proxy_line.text().strip()
-        if path and Path(path).exists() and not self.state.proxies:
-            self._load_proxies(path)
-
-    def _load_proxies(self, path: str) -> None:
-        from ...core.proxies import load_proxies
-
-        try:
-            result = load_proxies(path)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "读取代理失败", str(exc))
-            return
-        self.state.set_proxies(result.proxies, source=path)
-        self.proxy_line.setText(path)
-        self.settings.last_proxy = path
-        self.proxy_count.setText(
-            f"已加载 {len(result.proxies)} 个代理  ·  重复 {result.duplicates}  ·  无法解析 {len(result.errors)}"
-        )
-
-    def _import_proxy_url(self) -> None:
-        url, ok = QInputDialog.getText(self, "从 URL 导入代理", "代理列表地址（每行一个，或 JSON 数组）：")
-        if not ok or not url.strip():
-            return
-        self.proxy_count.setText("正在拉取代理源…")
-        thread = FetchTextThread(url.strip(), self)
-        thread.fetched.connect(self._proxy_url_fetched)
-        thread.failed.connect(lambda message: self.proxy_count.setText(f"拉取失败：{message}"))
-        thread.finished.connect(thread.deleteLater)
-        self._fetch_thread = thread
-        thread.start()
-
-    def _proxy_url_fetched(self, text: str) -> None:
-        result = parse_proxy_lines(text)
-        self.state.set_proxies(result.proxies, source="url")
-        self.proxy_count.setText(
-            f"URL 导入 {len(result.proxies)} 个代理  ·  无法解析 {len(result.errors)}"
-        )
-        if result.errors:
-            self.log_view.log(f"代理源有 {len(result.errors)} 行无法解析，已跳过", "warn")
+    def _ensure_combos(self) -> bool:
+        if self.state.combos:
+            return True
+        path = self.combo_line.text().strip()
+        if path and Path(path).exists():
+            self._load_combos(path)
+        if self.state.combos:
+            return True
+        QMessageBox.warning(self, "缺少账号", "请先导入账号 combo 文件。")
+        return False
 
     def _on_combos_changed(self) -> None:
-        self._update_counts()
+        self._update_combo_label()
+        for task in self.tasks:
+            task.combo_count = len(self.state.combos)
+        self.task_model.set_tasks(self.tasks)
+        if self.current_task is not None:
+            try:
+                row = self.tasks.index(self.current_task)
+            except ValueError:
+                row = -1
+            if row >= 0:
+                self.task_table.selectRow(row)
+        self._update_task_count()
 
-    def _on_proxies_changed(self) -> None:
-        self._update_counts()
+    def _on_configs_changed(self) -> None:
+        # 配置文件更新后不自动重载运行中的任务；刷新任务的配置名。
+        for task in self.tasks:
+            try:
+                task.config_name = load_config(task.config_path).name
+            except Exception:  # noqa: BLE001
+                pass
+            self.task_model.update_task(task)
+        if self.current_task is not None:
+            self.task_name_label.setText(self.current_task.config_name)
 
-    def _update_counts(self) -> None:
-        if self.state.combos:
-            self.combo_count.setText(f"已加载 {len(self.state.combos)} 个账号"
-                                     + (f"  ·  {Path(self.state.combo_source).name}" if self.state.combo_source else ""))
-        else:
-            self.combo_count.setText("未加载账号")
-        if self.state.proxies:
-            self.proxy_count.setText(f"已加载 {len(self.state.proxies)} 个代理"
-                                     + (f"  ·  {Path(self.state.proxy_source).name}" if self.state.proxy_source else ""))
-        else:
-            self.proxy_count.setText("未加载代理")
-        self._proxy_toggled(self.proxy_toggle.isChecked())
+    # ------------------------------------------------------------------ 任务
 
-    def _proxy_toggled(self, checked: bool) -> None:
-        self.strategy_combo.setEnabled(checked)
-        if checked and not self.state.proxies:
-            self.proxy_count.setStyleSheet(f"color: {COLORS['amber']};")
-        else:
-            self.proxy_count.setStyleSheet("")
-
-    # ------------------------------------------------------------ 运行
-
-    def start_run(self) -> None:
-        if self.runner is not None and self.runner.isRunning():
+    def add_configs(self) -> None:
+        if not self.state.configs:
+            QMessageBox.information(self, "没有配置", "当前没有任何检测配置，请先在「配置列表」中导入。")
             return
-        config_path = self.selected_config_path()
-        if not config_path:
-            QMessageBox.warning(self, "缺少配置", "请先选择或导入一个接口配置。")
+        existing = {task.config_path for task in self.tasks}
+        dialog = AddTasksDialog(self.state.configs, existing, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        paths = dialog.selected_paths()
+        if not paths:
+            QMessageBox.information(self, "未选择配置", "请勾选至少一个配置。")
+            return
+        added = 0
+        for path in paths:
+            task = self._make_task(path)
+            if task is None:
+                continue
+            self.tasks.append(task)
+            self.task_model.add_task(task)
+            added += 1
+        if added:
+            self._update_task_count()
+            self.task_table.selectRow(len(self.tasks) - 1)
+        else:
+            QMessageBox.information(self, "没有新增", "选择的配置都已在任务列表中。")
+
+    def _make_task(self, path: str) -> RunTask | None:
+        if any(task.config_path == path for task in self.tasks):
+            return None
+        try:
+            config = load_config(path)
+        except ConfigError as exc:
+            QMessageBox.critical(self, "配置无效", f"{path}\n{exc}")
+            return None
+        settings = EngineSettings(
+            concurrency=max(1, self.settings.concurrency),
+            use_proxy=False,
+            proxy_strategy=self.settings.proxy_strategy,
+            retries=max(0, self.settings.retries),
+            retry_delay=1.0,
+            rate_limit=max(0.0, self.settings.rate_limit),
+            delay_min=max(0.0, self.settings.delay_min),
+            delay_max=max(0.0, self.settings.delay_max),
+            save_invalid=self.settings.save_invalid,
+            stop_on_hit=self.settings.stop_on_hit,
+        )
+        return RunTask(
+            config_path=str(path),
+            config_name=config.name,
+            settings=settings,
+            proxy_mode="default" if self.settings.default_proxy_url.strip() else "none",
+            combo_count=len(self.state.combos),
+        )
+
+    def select_config(self, path: str) -> None:
+        for row, task in enumerate(self.tasks):
+            if task.config_path == path:
+                self.task_table.selectRow(row)
+                return
+        task = self._make_task(path)
+        if task is None:
+            return
+        self.tasks.append(task)
+        self.task_model.add_task(task)
+        self._update_task_count()
+        self.task_table.selectRow(len(self.tasks) - 1)
+
+    def _select_task(self, current: QModelIndex, previous: QModelIndex = QModelIndex()) -> None:
+        task = self.task_model.task_at(current.row()) if current.isValid() else None
+        self.current_task = task
+        if task is None:
+            self._clear_detail()
+            return
+        self._load_detail(task)
+
+    def _load_detail(self, task: RunTask) -> None:
+        self._detail_loading = True
+        try:
+            self._set_detail_enabled(True)
+            self.task_name_label.setText(task.config_name)
+            self.task_path_label.setText(task.config_path)
+            mode_index = self.proxy_mode_combo.findData(task.proxy_mode)
+            self.proxy_mode_combo.setCurrentIndex(max(0, mode_index))
+            self.proxy_source_edit.setText(task.proxy_source)
+            self.concurrency_spin.setValue(task.settings.concurrency)
+            strategy_index = self.strategy_combo.findData(task.settings.proxy_strategy)
+            self.strategy_combo.setCurrentIndex(max(0, strategy_index))
+            self.retries_spin.setValue(task.settings.retries)
+            self.rate_spin.setValue(task.settings.rate_limit)
+            self.delay_min_spin.setValue(task.settings.delay_min)
+            self.delay_max_spin.setValue(task.settings.delay_max)
+            self.save_invalid_check.setChecked(task.settings.save_invalid)
+            self.stop_on_hit_check.setChecked(task.settings.stop_on_hit)
+            self._refresh_proxy_controls(task)
+            self.result_model.set_rows(task.results)
+            self.log_view.clear()
+            for line in task.logs[-500:]:
+                self.log_view.log(line, _log_level(line))
+            self._update_stats_view(task)
+            self._update_task_buttons(task)
+        finally:
+            self._detail_loading = False
+
+    def _clear_detail(self) -> None:
+        self._detail_loading = True
+        try:
+            self.task_name_label.setText("未选择任务")
+            self.task_path_label.setText("—")
+            self.proxy_status.setText("—")
+            self.result_model.clear()
+            self.log_view.clear()
+            for card in (self.stat_done, self.stat_paid, self.stat_free, self.stat_fail, self.stat_speed):
+                card.set_value("0")
+            self.progress.setValue(0)
+            self.progress_label.setText("—")
+            self._set_detail_enabled(False)
+        finally:
+            self._detail_loading = False
+
+    def _set_detail_enabled(self, enabled: bool) -> None:
+        for widget in (self.proxy_mode_combo, self.proxy_source_edit, self.proxy_browse_btn,
+                       self.proxy_default_btn, self.proxy_test_btn, self.concurrency_spin,
+                       self.strategy_combo, self.retries_spin, self.rate_spin,
+                       self.delay_min_spin, self.delay_max_spin, self.save_invalid_check,
+                       self.stop_on_hit_check, self.task_start_btn, self.task_pause_btn,
+                       self.task_stop_btn):
+            widget.setEnabled(enabled)
+
+    def _on_detail_changed(self, *_args) -> None:
+        if self._detail_loading or self.current_task is None:
+            return
+        task = self.current_task
+        task.settings.concurrency = self.concurrency_spin.value()
+        task.settings.proxy_strategy = self.strategy_combo.currentData() or "round_robin"
+        task.settings.retries = self.retries_spin.value()
+        task.settings.rate_limit = self.rate_spin.value()
+        task.settings.delay_min = self.delay_min_spin.value()
+        task.settings.delay_max = self.delay_max_spin.value()
+        task.settings.save_invalid = self.save_invalid_check.isChecked()
+        task.settings.stop_on_hit = self.stop_on_hit_check.isChecked()
+        self.task_model.update_task(task)
+
+    # ------------------------------------------------------------------ 代理设置
+
+    def _on_proxy_mode_changed(self, *_args) -> None:
+        if self._detail_loading or self.current_task is None:
+            return
+        task = self.current_task
+        task.proxy_mode = str(self.proxy_mode_combo.currentData() or "none")
+        self._refresh_proxy_controls(task)
+        self.task_model.update_task(task)
+
+    def _refresh_proxy_controls(self, task: RunTask) -> None:
+        is_file = task.proxy_mode == "file"
+        is_none = task.proxy_mode == "none"
+        self.proxy_browse_btn.setEnabled(is_file)
+        self.proxy_source_edit.setEnabled(not is_none)
+        self.proxy_test_btn.setEnabled(not is_none)
+        self.proxy_default_btn.setEnabled(task.proxy_mode in ("default", "url_api"))
+        placeholders = {
+            "default": "留空使用代理池页面的默认 URL",
+            "file": "代理文件路径",
+            "url_list": "http(s)://... 返回文本或 JSON 代理列表",
+            "url_api": "http(s)://... 每个账号运行时直接请求该 URL",
+        }
+        self.proxy_source_edit.setPlaceholderText(placeholders.get(task.proxy_mode, ""))
+        self.proxy_status.setText(self._proxy_hint(task))
+
+    def _proxy_hint(self, task: RunTask) -> str:
+        if task.proxy_mode == "none":
+            return "直连（未启用代理）"
+        if task.proxy_mode == "default":
+            url = task.proxy_source or self.settings.default_proxy_url
+            return f"默认代理 URL：{url}" if url else "尚未设置默认代理 URL（代理池页面可设置）"
+        if task.proxy_mode == "file":
+            return f"文件：{task.proxy_source or '未选择'}"
+        if task.proxy_mode == "url_list":
+            return f"URL 列表：{task.proxy_source or '未填写'}"
+        return f"动态 URL：{task.proxy_source or '未填写'}"
+
+    def _on_proxy_source_changed(self, text: str) -> None:
+        if self._detail_loading or self.current_task is None:
+            return
+        self.current_task.proxy_source = text.strip()
+        self.proxy_status.setText(self._proxy_hint(self.current_task))
+        self.task_model.update_task(self.current_task)
+
+    def _browse_proxy_source(self) -> None:
+        if self.current_task is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "选择代理文件", str(DATA_DIR),
+                                              "文本/JSON (*.txt *.json *.csv);;所有文件 (*)")
+        if path:
+            self.proxy_source_edit.setText(path)
+            self.current_task.proxy_mode = "file"
+            self.proxy_mode_combo.setCurrentIndex(self.proxy_mode_combo.findData("file"))
+
+    def _use_default_proxy_url(self) -> None:
+        if self.current_task is None:
+            return
+        url = self.settings.default_proxy_url.strip()
+        if not url:
+            QMessageBox.information(self, "默认代理 URL 为空", "请先在「代理池」页面设置兜底代理 URL。")
+            return
+        self.proxy_source_edit.setText(url)
+        self.current_task.proxy_mode = "default"
+        self.proxy_mode_combo.setCurrentIndex(self.proxy_mode_combo.findData("default"))
+
+    def _test_proxy_source(self) -> None:
+        task = self.current_task
+        if task is None:
+            return
+        mode = task.proxy_mode
+        source = task.proxy_source.strip()
+        if mode == "default":
+            source = source or self.settings.default_proxy_url.strip()
+        if mode == "file":
+            if not source:
+                QMessageBox.information(self, "缺少文件", "请选择代理文件。")
+                return
+            try:
+                result = load_proxies(source)
+            except Exception as exc:  # noqa: BLE001
+                self.proxy_status.setText(f"读取失败：{exc}")
+                return
+            self.proxy_status.setText(f"文件解析：{len(result.proxies)} 个代理，{len(result.errors)} 项失败")
+            return
+        if not source:
+            QMessageBox.information(self, "缺少 URL", "请填写代理 URL。")
+            return
+        self.proxy_status.setText("正在请求代理 URL…")
+        thread = FetchTextThread(source, self)
+        thread.fetched.connect(self._proxy_test_fetched)
+        thread.failed.connect(lambda message: self.proxy_status.setText(f"请求失败：{message}"))
+        thread.finished.connect(thread.deleteLater)
+        self._proxy_test_thread = thread
+        thread.start()
+
+    def _proxy_test_fetched(self, text: str) -> None:
+        result = parse_proxy_lines(text)
+        self.proxy_status.setText(
+            f"请求成功：解析到 {len(result.proxies)} 个代理，{len(result.errors)} 项失败"
+        )
+
+    # ------------------------------------------------------------------ 启停
+
+    def start_all(self) -> None:
+        if not self._ensure_combos():
+            return
+        if not self.tasks:
+            QMessageBox.information(self, "没有任务", "请先添加要运行的配置。")
+            return
+        errors = []
+        for task in list(self.tasks):
+            if task.running:
+                continue
+            try:
+                self._start_task(task)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{task.config_name}: {exc}")
+                task.status = "错误"
+                task.error = str(exc)
+                self.task_model.update_task(task)
+        if errors:
+            QMessageBox.warning(self, "部分任务未启动", "\n".join(errors[:8]))
+        self._update_task_count()
+
+    def start_current_task(self) -> None:
+        if not self._ensure_combos():
+            return
+        task = self.current_task
+        if task is None:
+            QMessageBox.information(self, "没有任务", "请先选择一个任务。")
             return
         try:
-            config = load_config(config_path)
-        except ConfigError as exc:
-            QMessageBox.critical(self, "配置无效", str(exc))
+            self._start_task(task)
+        except Exception as exc:  # noqa: BLE001
+            task.status = "错误"
+            task.error = str(exc)
+            self.task_model.update_task(task)
+            QMessageBox.critical(self, "启动失败", str(exc))
+
+    def _start_task(self, task: RunTask) -> None:
+        if task.running:
             return
-        if not self.state.combos:
-            path = self.combo_line.text().strip()
-            if path:
-                self._load_combos(path)
-        if not self.state.combos:
-            QMessageBox.warning(self, "缺少账号", "请先导入账号 combo 文件。")
-            return
-        use_proxy = self.proxy_toggle.isChecked()
-        if use_proxy and not self.state.proxies:
-            path = self.proxy_line.text().strip()
-            if path:
-                self._load_proxies(path)
-        if use_proxy and not self.state.proxies:
-            QMessageBox.warning(self, "缺少代理", "已启用代理但代理列表为空。请导入代理，或关闭代理开关。")
-            return
-        if self.state.settings.db_path is None:
-            QMessageBox.warning(self, "结果库未配置", "请先在设置页选择 SQLite 结果库。")
-            return
-        settings = EngineSettings(
-            concurrency=self.concurrency_spin.value(),
-            use_proxy=use_proxy,
-            proxy_strategy=self.strategy_combo.currentData(),
-            retries=self.retries_spin.value(),
-            retry_delay=max(0.0, float(config.defaults.get("retry_delay", 1.0))),
-            rate_limit=self.rate_spin.value(),
-            delay_min=self.delay_min_spin.value(),
-            delay_max=self.delay_max_spin.value(),
-            stop_on_hit=self.stop_on_hit_check.isChecked(),
-            save_invalid=self.save_invalid_check.isChecked(),
+        config = load_config(task.config_path)
+        proxies, api_url, fetch_each = self._resolve_proxies(task)
+        task.settings.use_proxy = task.proxy_mode != "none"
+        task.proxies = list(proxies)
+        task.status = "运行中"
+        task.error = ""
+        task.stats = {}
+        task.results.clear()
+        task.run_id = uuid.uuid4().hex
+        task.logs.append(
+            f"开始运行 {task.config_name} · 账号 {len(self.state.combos)} · "
+            f"代理 {task.proxy_label()} · 并发 {task.settings.concurrency}"
         )
-        self._save_settings()
-        self.result_model.clear()
-        self.log_view.clear()
-        self._reset_stats(len(self.state.combos))
-        self.log_view.log(f"配置：{config.name}  |  账号 {len(self.state.combos)}  |  "
-                          f"代理 {'启用' if use_proxy else '关闭'}  |  并发 {settings.concurrency}", "accent")
+        self._update_task_count()
+        self.task_model.update_task(task)
+        if self.current_task is task:
+            self.result_model.clear()
+        runner = RunnerThread(
+            config,
+            list(self.state.combos),
+            list(proxies),
+            task.settings,
+            self.state.storage,
+            proxy_api_url=api_url,
+            proxy_fetch_each=fetch_each,
+            parent=self,
+        )
+        task.runner = runner
+        runner.result_ready.connect(lambda data, t=task: self._on_task_result(t, data))
+        runner.stats_ready.connect(lambda data, t=task: self._on_task_stats(t, data))
+        runner.log_ready.connect(lambda message, t=task: self._on_task_log(t, message))
+        runner.run_finished.connect(lambda summary, t=task: self._on_task_finished(t, summary))
+        runner.run_failed.connect(lambda message, t=task: self._on_task_failed(t, message))
+        runner.finished.connect(lambda t=task, r=runner: self._on_runner_finished(t, r))
+        runner.start()
+        self._update_task_buttons(task)
+        self._update_task_count()
+        if self.current_task is task:
+            self.detail_status.setText("运行中…")
+            self._update_stats_view(task)
 
-        self.runner = RunnerThread(config, list(self.state.combos), list(self.state.proxies),
-                                   settings, self.state.storage, self)
-        self.runner.result_ready.connect(self._on_result)
-        self.runner.stats_ready.connect(self._on_stats)
-        self.runner.log_ready.connect(self._on_log)
-        self.runner.run_finished.connect(self._on_finished)
-        self.runner.run_failed.connect(self._on_failed)
-        self.runner.finished.connect(self._on_thread_finished)
-        self._set_running(True)
-        self.status_label.setText("运行中…")
-        self.run_badge.set_status("info", "运行中")
-        self.runner.start()
+    def _resolve_proxies(self, task: RunTask) -> tuple[list[Proxy], str, bool]:
+        mode = task.proxy_mode
+        source = task.proxy_source.strip()
+        if mode == "none":
+            return [], "", False
+        if mode == "default":
+            url = source or self.settings.default_proxy_url.strip()
+            if not url:
+                raise ValueError("代理方式为默认 URL，但代理池页面未设置默认代理 URL")
+            return [], url, False
+        if mode == "file":
+            if not source:
+                raise ValueError("请选择代理文件")
+            result = load_proxies(source)
+            if not result.proxies:
+                raise ValueError(f"代理文件没有有效代理：{source}")
+            return result.proxies, "", False
+        if mode == "url_list":
+            if not source:
+                raise ValueError("请填写代理 URL 列表地址")
+            result = parse_proxy_lines(fetch_text(source))
+            if not result.proxies:
+                raise ValueError(f"代理 URL 没有解析到有效代理：{source}")
+            return result.proxies, "", False
+        if mode == "url_api":
+            if not source:
+                raise ValueError("请填写动态代理 URL")
+            return [], source, True
+        raise ValueError(f"未知代理方式: {mode}")
 
-    def stop_run(self) -> None:
-        if self.runner is not None and self.runner.isRunning():
-            self.status_label.setText("正在停止…")
-            self.run_badge.set_status("free", "停止中")
-            self.runner.stop()
+    def stop_current_task(self) -> None:
+        task = self.current_task
+        if task is not None and task.runner is not None and task.runner.isRunning():
+            task.status = "停止中"
+            task.runner.stop()
+            self.task_model.update_task(task)
+            self._update_task_buttons(task)
 
-    def _toggle_pause(self) -> None:
-        if self.runner is None or not self.runner.isRunning():
+    def stop_all(self, wait: bool = False) -> None:
+        for task in self.tasks:
+            if task.runner is not None and task.runner.isRunning():
+                task.status = "停止中"
+                task.runner.stop()
+                self.task_model.update_task(task)
+                if wait:
+                    task.runner.wait(3000)
+        self._update_task_count()
+
+    def toggle_pause_current(self) -> None:
+        task = self.current_task
+        if task is None or task.runner is None or not task.runner.isRunning():
             return
-        if self.pause_btn.text().startswith("⏸"):
-            self.runner.pause()
-            self.pause_btn.setText("▶  继续")
-            self.status_label.setText("已暂停")
-            self.run_badge.set_status("free", "已暂停")
+        if self.task_pause_btn.text().startswith("⏸"):
+            task.runner.pause()
+            self.task_pause_btn.setText("▶ 继续")
+            task.status = "已暂停"
         else:
-            self.runner.resume()
-            self.pause_btn.setText("⏸  暂停")
-            self.status_label.setText("运行中…")
-            self.run_badge.set_status("info", "运行中")
+            task.runner.resume()
+            self.task_pause_btn.setText("⏸ 暂停")
+            task.status = "运行中"
+        self.task_model.update_task(task)
 
-    def _set_running(self, running: bool) -> None:
-        self.start_btn.setEnabled(not running)
-        self.pause_btn.setEnabled(running)
-        self.stop_btn.setEnabled(running)
-        for widget in (self.config_combo, self.concurrency_spin, self.strategy_combo,
-                       self.retries_spin, self.rate_spin, self.delay_min_spin, self.delay_max_spin,
-                       self.proxy_toggle, self.save_invalid_check, self.stop_on_hit_check):
-            widget.setEnabled(not running)
+    def remove_current_task(self) -> None:
+        task = self.current_task
+        if task is None:
+            return
+        if task.running:
+            answer = QMessageBox.question(self, "任务运行中", "停止并移除当前任务？")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            task.runner.stop()
+            task.runner.wait(3000)
+        self.tasks.remove(task)
+        self.task_model.remove_task(task)
+        self.current_task = None
+        self.task_table.clearSelection()
+        self._clear_detail()
+        self._update_task_count()
+
+    def any_running(self) -> bool:
+        return any(task.running for task in self.tasks)
+
+    # ------------------------------------------------------------------ 任务事件
+
+    def _on_task_result(self, task: RunTask, data: dict[str, Any]) -> None:
+        task.results.insert(0, data)
+        if len(task.results) > 2000:
+            task.results.pop()
+        if self.current_task is task:
+            self.result_model.add_result(data)
+        self.task_model.update_task(task)
+
+    def _on_task_stats(self, task: RunTask, stats: dict[str, Any]) -> None:
+        task.stats = stats
+        self.task_model.update_task(task)
+        if self.current_task is task:
+            self._update_stats_view(task)
+
+    def _on_task_log(self, task: RunTask, message: str) -> None:
+        task.logs.append(message)
+        if len(task.logs) > 2000:
+            task.logs.pop(0)
+        if self.current_task is task:
+            self.log_view.log(message, _log_level(message))
+        self.task_model.update_task(task)
+
+    def _on_task_finished(self, task: RunTask, summary: dict[str, Any]) -> None:
+        task.stats = summary
+        task.status = "已停止" if summary.get("stopped") else "已完成"
+        task.logs.append(
+            f"任务结束：完成 {summary.get('done', 0)}/{summary.get('total', 0)}，"
+            f"付费 {summary.get('paid', 0)}，免费 {summary.get('free', 0)}"
+        )
+        self.task_model.update_task(task)
+        self._update_task_count()
+        if self.current_task is task:
+            self._update_stats_view(task)
+            self.log_view.log(task.logs[-1], "accent")
+            self.detail_status.setText(task.status)
+        self.run_completed.emit()
+
+    def _on_task_failed(self, task: RunTask, message: str) -> None:
+        task.status = "错误"
+        task.error = message
+        task.logs.append(message)
+        self.task_model.update_task(task)
+        if self.current_task is task:
+            self.log_view.log(message, "error")
+            self.detail_status.setText("运行失败")
+        self.run_completed.emit()
+
+    def _on_runner_finished(self, task: RunTask, runner: RunnerThread) -> None:
+        if task.runner is runner:
+            task.runner = None
+        runner.deleteLater()
+        if task.status in ("运行中", "停止中", "已暂停"):
+            done = int(task.stats.get("done", 0))
+            stopped = bool(task.stats.get("stopped"))
+            task.status = "已停止" if stopped or not done else "已完成"
+        self.task_model.update_task(task)
+        if self.current_task is task:
+            self._update_task_buttons(task)
+            self.detail_status.setText(task.status)
+        self._update_task_count()
+
+    def _update_task_buttons(self, task: RunTask) -> None:
+        running = task.running
+        self.task_start_btn.setEnabled(not running)
+        self.task_pause_btn.setEnabled(running)
+        self.task_stop_btn.setEnabled(running)
         if not running:
-            self.pause_btn.setText("⏸  暂停")
+            self.task_pause_btn.setText("⏸ 暂停")
 
-    def _reset_stats(self, total: int) -> None:
-        self.progress.setValue(0)
-        self.progress_label.setText(f"0 / {total}")
-        for card in (self.stat_done, self.stat_paid, self.stat_free, self.stat_fail, self.stat_speed):
-            card.set_value("0")
-        self.stat_done.set_value("0", f"共 {total}")
-
-    def _on_result(self, result: dict) -> None:
-        self.result_model.add_result(result)
-
-    def _on_stats(self, stats: dict) -> None:
+    def _update_stats_view(self, task: RunTask) -> None:
+        stats = task.stats or {}
+        total = int(stats.get("total") or task.combo_count or len(self.state.combos))
         done = int(stats.get("done", 0))
-        total = int(stats.get("total", 0))
         paid = int(stats.get("paid", 0))
         free = int(stats.get("free", 0))
         failed = int(stats.get("invalid", 0)) + int(stats.get("error", 0))
@@ -612,46 +1117,28 @@ class RunPage(QWidget):
         self.stat_paid.set_value(str(paid))
         self.stat_free.set_value(str(free))
         self.stat_fail.set_value(str(failed))
-        self.stat_speed.set_value(f"{stats.get('cpm', 0):.0f}", "次/分钟")
-        percent = int(stats.get("progress", 0))
-        self.progress.setValue(max(0, min(100, percent)))
-        self.progress_label.setText(f"{done} / {total}")
-        self.status_label.setText(
-            f"运行中 · 速度 {stats.get('cpm', 0):.0f}/min · 已用时 {stats.get('elapsed', 0):.1f}s"
-            if self.runner and self.runner.isRunning() else self.status_label.text()
+        self.stat_speed.set_value(f"{float(stats.get('cpm', 0)):.0f}", "次/分钟")
+        self.progress.setValue(max(0, min(100, int(stats.get("progress", 0)))))
+        self.progress_label.setText(f"{done} / {total}" if total else "—")
+        self.detail_status.setText(task.error or task.status)
+
+    def _update_task_count(self) -> None:
+        running = sum(1 for task in self.tasks if task.running)
+        self.task_hint.setText(
+            f"{len(self.tasks)} 个任务" + (f"，{running} 个运行中" if running else "")
         )
+        self.run_badge.set_status("info" if running else "muted",
+                                  f"{running} 个运行中" if running else "就绪")
+        self.stop_all_btn.setEnabled(running > 0)
 
-    def _on_log(self, message: str) -> None:
-        level = "info"
-        if message.startswith("[付费]"):
-            level = "ok"
-        elif message.startswith("[免费]"):
-            level = "warn"
-        elif message.startswith("[错误]") or message.startswith("[无效]"):
-            level = "muted"
-        self.log_view.log(message, level)
 
-    def _on_finished(self, summary: dict) -> None:
-        self.status_label.setText(
-            f"已结束 · 完成 {summary.get('done', 0)}/{summary.get('total', 0)} · "
-            f"付费 {summary.get('paid', 0)} · 免费 {summary.get('free', 0)} · "
-            f"耗时 {summary.get('elapsed', 0):.1f}s"
-        )
-        stopped = bool(summary.get("stopped"))
-        self.run_badge.set_status("paid" if summary.get("paid") else "muted",
-                                  "已停止" if stopped else ("已完成" if summary.get("done") else "已停止"))
-        self._set_running(False)
-        self.run_completed.emit()
-
-    def _on_failed(self, message: str) -> None:
-        self.log_view.log(message, "error")
-        self.status_label.setText("运行失败")
-        self.run_badge.set_status("error", "失败")
-        self._set_running(False)
-        QMessageBox.critical(self, "运行失败", message[:2000])
-
-    def _on_thread_finished(self) -> None:
-        thread = self.runner
-        self.runner = None
-        if thread is not None:
-            thread.deleteLater()
+def _log_level(message: str) -> str:
+    if message.startswith("[付费]"):
+        return "ok"
+    if message.startswith("[免费]"):
+        return "warn"
+    if message.startswith("[错误]"):
+        return "error"
+    if message.startswith("[无效]"):
+        return "muted"
+    return "info"

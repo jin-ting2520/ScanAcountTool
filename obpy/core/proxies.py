@@ -8,7 +8,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Awaitable, Callable, Iterable
 
 import httpx
 
@@ -23,34 +23,92 @@ class ProxyParseResult:
     duplicates: int = 0
 
 
+def _proxy_from_json_item(item: Any, default_scheme: str) -> Proxy | None:
+    if isinstance(item, str):
+        return Proxy.parse(item, default_scheme=default_scheme, source="json")
+    if not isinstance(item, dict):
+        return None
+    line = item.get("url") or item.get("proxy") or item.get("proxy_url")
+    if line:
+        return Proxy.parse_url(str(line), source=str(item.get("source", "json")))
+    ip = item.get("ip") or item.get("host")
+    port = item.get("port")
+    if ip and port:
+        scheme = str(item.get("scheme") or item.get("type") or default_scheme).lower()
+        if scheme not in ("http", "https", "socks4", "socks5", "socks5h"):
+            scheme = default_scheme
+        user = item.get("username") or item.get("user") or ""
+        password = item.get("password") or item.get("pass") or ""
+        auth = ""
+        if user:
+            from urllib.parse import quote
+
+            auth = f"{quote(str(user), safe='')}:{quote(str(password), safe='')}@"
+        return Proxy.parse(f"{scheme}://{auth}{ip}:{port}")
+    return None
+
+
+def _json_proxy_items(data: Any) -> list[Any]:
+    if isinstance(data, (str, dict)):
+        return [data]
+    if isinstance(data, list):
+        items: list[Any] = []
+        for item in data:
+            if isinstance(item, dict) and any(key in item for key in ("data", "proxies", "result")):
+                items.extend(_json_proxy_items(item))
+            else:
+                items.append(item)
+        return items
+    return []
+
+
+def _json_proxy_lines(data: Any) -> list[Any]:
+    if isinstance(data, dict):
+        for key in ("proxy", "url", "proxy_url"):
+            if isinstance(data.get(key), str):
+                return [data]
+        if data.get("ip") and data.get("port"):
+            return [data]
+        for key in ("data", "proxies", "result", "list", "items"):
+            if key in data:
+                return _json_proxy_lines(data[key])
+    if isinstance(data, list):
+        return data
+    if isinstance(data, str):
+        return [data]
+    return []
+
+
 def parse_proxy_lines(text: str, default_scheme: str = "http") -> ProxyParseResult:
     result = ProxyParseResult()
     seen: set[tuple[str, str, int, str, str]] = set()
     raw = (text or "").strip()
     if not raw:
         return result
-    # 支持 JSON 数组（很多代理 API 直接返回 JSON）
-    if raw.startswith("["):
+
+    def add_item(item: Any, label: str) -> None:
+        proxy = _proxy_from_json_item(item, default_scheme)
+        if proxy is None:
+            result.errors.append(f"{label} 无法解析")
+            return
+        if proxy.key in seen:
+            result.duplicates += 1
+            return
+        seen.add(proxy.key)
+        result.proxies.append(proxy)
+
+    # 支持 JSON 数组、单对象、{"data": [...]}、{"proxies": "..."} 等常见代理 API
+    if raw.startswith("[") or raw.startswith("{"):
         try:
             data = json.loads(raw)
-            if isinstance(data, list):
-                for index, item in enumerate(data, start=1):
-                    if isinstance(item, dict):
-                        line = item.get("url") or item.get("proxy") or ""
-                        proxy = Proxy.parse_url(str(line), source=str(item.get("source", "json")))
-                    else:
-                        proxy = Proxy.parse(str(item), default_scheme=default_scheme, source="json")
-                    if proxy is None:
-                        result.errors.append(f"JSON 第 {index} 项无法解析")
-                        continue
-                    if proxy.key in seen:
-                        result.duplicates += 1
-                        continue
-                    seen.add(proxy.key)
-                    result.proxies.append(proxy)
-                return result
         except json.JSONDecodeError:
-            pass
+            data = None
+        if data is not None:
+            items = _json_proxy_lines(data)
+            for index, item in enumerate(items, start=1):
+                add_item(item, f"JSON 第 {index} 项")
+            if result.proxies or result.errors:
+                return result
 
     for line_no, line in enumerate(raw.splitlines(), start=1):
         text_line = line.strip()
@@ -85,6 +143,12 @@ async def fetch_text_async(url: str, timeout: float = 25.0, headers: dict[str, s
         })
         response.raise_for_status()
         return response.text
+
+
+async def fetch_proxies_from_url(url: str, timeout: float = 20.0) -> list[Proxy]:
+    """运行时直接请求代理 URL，兼容单条文本、列表文本、JSON 数组/对象。"""
+    text = await fetch_text_async(url, timeout=timeout)
+    return parse_proxy_lines(text).proxies
 
 
 def fetch_text(url: str, timeout: float = 25.0, headers: dict[str, str] | None = None) -> str:
@@ -149,6 +213,10 @@ class ProxyPool:
         cooldown: float = 60.0,
         max_per_proxy: int = 0,
         dead_after: int = 8,
+        *,
+        fetcher: Callable[[], Awaitable[list[Proxy]]] | None = None,
+        fetch_each: bool = False,
+        fetch_interval: float = 5.0,
     ) -> None:
         self.entries = [ProxyEntry(proxy=item) for item in proxies]
         self.strategy = strategy if strategy in {
@@ -157,6 +225,12 @@ class ProxyPool:
         self.cooldown = max(5.0, float(cooldown))
         self.max_per_proxy = max(0, int(max_per_proxy))
         self.dead_after = max(3, int(dead_after))
+        self.fetcher = fetcher
+        self.fetch_each = fetch_each
+        self.fetch_interval = max(0.0, float(fetch_interval))
+        self.last_fetch_error = ""
+        self._last_fetch = 0.0
+        self._fetch_lock = asyncio.Lock()
         self._index = 0
         self._lock = asyncio.Lock()
 
@@ -212,6 +286,8 @@ class ProxyPool:
         timeout: float = 30.0,
         stop_event: asyncio.Event | None = None,
     ) -> Proxy | None:
+        if self.fetcher is not None:
+            await self._refresh_dynamic(force=self.fetch_each)
         deadline = time.time() + max(0.0, timeout)
         while True:
             async with self._lock:
@@ -220,11 +296,33 @@ class ProxyPool:
                     entry = candidates[0]
                     entry.in_use += 1
                     return entry.proxy
+            if self.fetcher is not None and not self.fetch_each:
+                await self._refresh_dynamic()
             if not wait or time.time() >= deadline:
                 return None
             if stop_event is not None and stop_event.is_set():
                 return None
             await asyncio.sleep(0.25)
+
+    async def _refresh_dynamic(self, *, force: bool = False) -> None:
+        if self.fetcher is None:
+            return
+        now = time.time()
+        if not force and now - self._last_fetch < self.fetch_interval:
+            return
+        if self._fetch_lock.locked():
+            return
+        async with self._fetch_lock:
+            if not force and time.time() - self._last_fetch < self.fetch_interval:
+                return
+            self._last_fetch = time.time()
+            try:
+                proxies = await self.fetcher()
+                if proxies:
+                    self.add_proxies(proxies)
+                self.last_fetch_error = ""
+            except Exception as exc:  # noqa: BLE001
+                self.last_fetch_error = str(exc)[:300]
 
     async def release(
         self,

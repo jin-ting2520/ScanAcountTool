@@ -32,6 +32,8 @@ class RunnerThread(QThread):
         proxies: list[Proxy],
         settings: EngineSettings,
         storage: ResultStore,
+        proxy_api_url: str = "",
+        proxy_fetch_each: bool = True,
         parent=None,
     ):
         super().__init__(parent)
@@ -40,6 +42,8 @@ class RunnerThread(QThread):
         self.proxies = proxies
         self.settings = settings
         self.storage = storage
+        self.proxy_api_url = proxy_api_url
+        self.proxy_fetch_each = proxy_fetch_each
         self.engine: CheckEngine | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pending_stop = False
@@ -59,6 +63,8 @@ class RunnerThread(QThread):
                 on_stats=self.stats_ready.emit,
                 on_log=self.log_ready.emit,
                 on_done=lambda summary: None,
+                proxy_api_url=self.proxy_api_url,
+                proxy_fetch_each=self.proxy_fetch_each,
             )
             self.run_started.emit(self.engine.run_id)
             summary = self._loop.run_until_complete(self.engine.run())

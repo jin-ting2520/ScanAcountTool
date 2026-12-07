@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -35,6 +36,7 @@ class ProxyPage(QWidget):
         self.state = state
         self.check_thread: ProxyCheckThread | None = None
         self._fetch_thread: FetchTextThread | None = None
+        self._fallback_fetch: FetchTextThread | None = None
         self._build_ui()
         self.state.proxies_changed.connect(self.refresh)
         self.refresh()
@@ -98,6 +100,26 @@ class ProxyPage(QWidget):
         info_card.add(self.check_hint)
         root.addWidget(info_card)
 
+        fallback_card = Card("兜底代理 URL", "运行控制台任务未单独配置代理 URL 时使用；运行时直接请求该地址获取代理")
+        fallback_row = QHBoxLayout()
+        self.default_url_edit = QLineEdit()
+        self.default_url_edit.setPlaceholderText("例如 http://127.0.0.1:5010/get/ 或代理 API 地址")
+        fallback_row.addWidget(self.default_url_edit, 1)
+        save_default_btn = QPushButton("保存默认 URL")
+        save_default_btn.setObjectName("PrimaryButton")
+        save_default_btn.clicked.connect(self._save_default_url)
+        test_default_btn = QPushButton("测试请求")
+        test_default_btn.setObjectName("GhostButton")
+        test_default_btn.clicked.connect(self._test_default_url)
+        fallback_row.addWidget(save_default_btn)
+        fallback_row.addWidget(test_default_btn)
+        fallback_card.add_layout(fallback_row)
+        self.default_url_status = QLabel("未设置；运行控制台选择「默认代理 URL」时会提示配置。")
+        self.default_url_status.setObjectName("Tiny")
+        self.default_url_status.setWordWrap(True)
+        fallback_card.add(self.default_url_status)
+        root.addWidget(fallback_card)
+
         table_card = Card("代理列表")
         self.model = ProxyTableModel(self)
         self.table = QTableView()
@@ -135,6 +157,46 @@ class ProxyPage(QWidget):
         self.model.set_proxies(self.state.proxies)
         self.count_label.setText(str(len(self.state.proxies)))
         self._update_status_label()
+        if hasattr(self, "default_url_edit"):
+            self.default_url_edit.setText(self.state.settings.default_proxy_url)
+            if self.state.settings.default_proxy_url:
+                self.default_url_status.setText("运行控制台任务选择「默认代理 URL」且未填写 URL 时，将直接请求此地址。")
+            else:
+                self.default_url_status.setText("未设置；运行控制台选择「默认代理 URL」时会提示配置。")
+
+    def _save_default_url(self) -> None:
+        url = self.default_url_edit.text().strip()
+        self.state.settings.default_proxy_url = url
+        try:
+            self.state.settings.save()
+        except OSError as exc:
+            QMessageBox.critical(self, "保存失败", str(exc))
+            return
+        self.default_url_status.setText(
+            f"已保存兜底代理 URL：{url}" if url else "已清空兜底代理 URL。"
+        )
+
+    def _test_default_url(self) -> None:
+        url = self.default_url_edit.text().strip()
+        if not url:
+            QMessageBox.information(self, "缺少 URL", "请先填写兜底代理 URL。")
+            return
+        self.default_url_status.setText("正在请求代理 URL…")
+        thread = FetchTextThread(url, self)
+        thread.fetched.connect(self._default_url_fetched)
+        thread.failed.connect(lambda message: self.default_url_status.setText(f"请求失败：{message}"))
+        thread.finished.connect(thread.deleteLater)
+        self._fallback_fetch = thread
+        thread.start()
+
+    def _default_url_fetched(self, text: str) -> None:
+        result = parse_proxy_lines(text)
+        preview = ", ".join(proxy.masked for proxy in result.proxies[:3])
+        self.default_url_status.setText(
+            f"请求成功：解析到 {len(result.proxies)} 个代理"
+            + (f"（{preview}…）" if preview else "（响应格式可能不兼容）")
+            + f"；无法解析 {len(result.errors)} 项。"
+        )
 
     def set_proxies(self, proxies, source: str) -> None:
         self.state.set_proxies(proxies, source=source)
