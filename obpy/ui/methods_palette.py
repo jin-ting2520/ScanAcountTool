@@ -1,14 +1,18 @@
-"""可视化编辑器里的常用方法面板。"""
+"""可视化编辑器里的常用方法面板（内置 + 自定义 Python 方法）。"""
 
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
@@ -16,6 +20,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.custom_methods import CustomMethodStore
+from .custom_method_dialog import CustomMethodDialog
 from .widgets import Card
 
 METHODS: list[dict[str, str]] = [
@@ -82,8 +88,10 @@ METHODS: list[dict[str, str]] = [
 class MethodsPalette(QWidget):
     insert_requested = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, store: CustomMethodStore, parent=None):
         super().__init__(parent)
+        self.store = store
+        self.items: list[dict[str, Any]] = []
         self._build()
         self.refresh()
 
@@ -93,7 +101,7 @@ class MethodsPalette(QWidget):
         root.setSpacing(10)
         hint = QLabel(
             "常用表达式与字段写法。点击「插入到当前输入框」会写入最近获得焦点的 URL / Body / 条件等文本框；"
-            "也可以复制到剪贴板。"
+            "也可以复制到剪贴板。自定义方法使用 Python 编写并保存到 data/custom_methods.json。"
         )
         hint.setObjectName("Muted")
         hint.setWordWrap(True)
@@ -114,6 +122,25 @@ class MethodsPalette(QWidget):
         row.addWidget(insert_btn)
         row.addWidget(copy_btn)
         root.addLayout(row)
+
+        tools = QHBoxLayout()
+        add_btn = QPushButton("＋ 自定义方法")
+        add_btn.setObjectName("GhostButton")
+        add_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        add_btn.clicked.connect(self.open_new_custom)
+        edit_btn = QPushButton("编辑自定义")
+        edit_btn.setObjectName("GhostButton")
+        edit_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        edit_btn.clicked.connect(self.open_edit_custom)
+        delete_btn = QPushButton("删除自定义")
+        delete_btn.setObjectName("DangerButton")
+        delete_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        delete_btn.clicked.connect(self.delete_custom)
+        tools.addWidget(add_btn)
+        tools.addWidget(edit_btn)
+        tools.addWidget(delete_btn)
+        tools.addStretch(1)
+        root.addLayout(tools)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         left = Card("方法")
@@ -138,30 +165,48 @@ class MethodsPalette(QWidget):
         self.count_label.setObjectName("Tiny")
         root.addWidget(self.count_label)
 
-    def _filtered(self) -> list[dict[str, str]]:
+    def _custom_items(self) -> list[dict[str, Any]]:
+        items = []
+        for method in self.store.methods:
+            items.append({
+                "category": method.category or "自定义",
+                "name": method.name,
+                "snippet": method.snippet or f"${{{method.name}()}}",
+                "desc": method.description or "自定义 Python 方法",
+                "custom": True,
+                "method_id": method.id,
+            })
+        return items
+
+    def _filtered(self) -> list[dict[str, Any]]:
         needle = self.search_edit.text().strip().lower()
+        source = self.items
         if not needle:
-            return METHODS
+            return source
         return [
-            item for item in METHODS
+            item for item in source
             if needle in item["name"].lower() or needle in item["category"].lower()
             or needle in item["desc"].lower() or needle in item["snippet"].lower()
         ]
 
     def refresh(self) -> None:
-        current = self.list_widget.currentRow()
+        current = self.list_widget.currentRow() if hasattr(self, "list_widget") else 0
+        self.items = list(METHODS) + self._custom_items()
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
         for item in self._filtered():
-            entry = QListWidgetItem(f"[{item['category']}]  {item['name']}")
+            prefix = "[自定义] " if item.get("custom") else ""
+            entry = QListWidgetItem(f"[{item['category']}]  {prefix}{item['name']}")
             entry.setData(Qt.ItemDataRole.UserRole, item)
             self.list_widget.addItem(entry)
         self.list_widget.blockSignals(False)
-        self.count_label.setText(f"{self.list_widget.count()} 个常用方法")
+        self.count_label.setText(f"{self.list_widget.count()} 个方法（自定义 {len(self.store.methods)}）")
+        if self.store.errors:
+            self.count_label.setToolTip("\n".join(self.store.errors.values()))
         if self.list_widget.count():
             self.list_widget.setCurrentRow(min(max(0, current), self.list_widget.count() - 1))
 
-    def _current(self) -> dict[str, str] | None:
+    def _current(self) -> dict[str, Any] | None:
         item = self.list_widget.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
@@ -184,7 +229,51 @@ class MethodsPalette(QWidget):
         item = self._current()
         if item is None:
             return
-        from PySide6.QtWidgets import QApplication
-
         QApplication.clipboard().setText(item["snippet"])
         self.count_label.setText("已复制到剪贴板")
+
+    def open_new_custom(self) -> None:
+        dialog = CustomMethodDialog(self.store, parent=self)
+        if dialog.exec() and dialog.result_method is not None:
+            self.refresh()
+            self.count_label.setText(f"已新增自定义方法 {dialog.result_method.name}")
+            self._select_name(dialog.result_method.name)
+
+    def open_edit_custom(self) -> None:
+        item = self._current()
+        if item is None or not item.get("custom"):
+            QMessageBox.information(self, "提示", "请选择一个自定义方法（内置方法不可编辑）。")
+            return
+        method = self.store.get(str(item["method_id"]))
+        if method is None:
+            return
+        dialog = CustomMethodDialog(self.store, method=method, parent=self)
+        if dialog.exec() and dialog.result_method is not None:
+            self.refresh()
+            self.count_label.setText(f"已保存自定义方法 {dialog.result_method.name}")
+            self._select_name(dialog.result_method.name)
+
+    def delete_custom(self) -> None:
+        item = self._current()
+        if item is None or not item.get("custom"):
+            QMessageBox.information(self, "提示", "请选择一个自定义方法。")
+            return
+        method = self.store.get(str(item["method_id"]))
+        if method is None:
+            return
+        answer = QMessageBox.question(
+            self, "删除自定义方法",
+            f"确定删除自定义方法 {method.name}？使用到它的配置将无法再解析该表达式。"
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.store.delete(method.id)
+        self.refresh()
+        self.count_label.setText(f"已删除自定义方法 {method.name}")
+
+    def _select_name(self, name: str) -> None:
+        for row in range(self.list_widget.count()):
+            item = self.list_widget.item(row).data(Qt.ItemDataRole.UserRole)
+            if item and item.get("name") == name:
+                self.list_widget.setCurrentRow(row)
+                break

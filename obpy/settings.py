@@ -26,7 +26,6 @@ class AppSettings:
     last_combo: str = ""
     last_proxy: str = ""
     geometry: str = ""
-    sidebar_collapsed: bool = False
     limit: int = 0
 
     def __post_init__(self) -> None:

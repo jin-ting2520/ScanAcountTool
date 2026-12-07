@@ -9,9 +9,10 @@ from PySide6.QtCore import QObject, Signal
 
 from ..core.combos import ComboLoadResult
 from ..core.config import ConfigError, load_config
+from ..core.custom_methods import CustomMethodStore
 from ..core.models import Combo, Proxy
 from ..core.storage import ResultStore
-from ..paths import CONFIG_DIR
+from ..paths import CONFIG_DIR, CUSTOM_METHODS_PATH
 from ..settings import AppSettings
 
 
@@ -24,6 +25,8 @@ class AppState(QObject):
         super().__init__()
         self.settings = settings
         self.storage = ResultStore(settings.db_path)
+        self.custom_methods = CustomMethodStore(CUSTOM_METHODS_PATH)
+        self.custom_methods.load()
         self.configs: list[dict[str, Any]] = []
         self.proxies: list[Proxy] = []
         self.combos: list[Combo] = []

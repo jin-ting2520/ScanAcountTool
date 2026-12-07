@@ -1,4 +1,4 @@
-"""配置工作台：配置列表 + 可视化编辑 + 源码 + 常用方法。"""
+"""配置列表：全部配置 + 可视化编辑 + 源码 + 常用方法。"""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ from ...core.util import safe_filename
 from ...paths import CONFIG_DIR
 from ..config_dialogs import RuleDialog
 from ..methods_palette import MethodsPalette
+from ..module_picker import ChoiceDialog
 from ..request_editor import RequestEditor
 from ..state import AppState
 from ..widgets import Badge, Card
@@ -94,6 +95,7 @@ class ConfigStudioPage(QWidget):
         if app is not None:
             app.focusChanged.connect(self._on_focus_changed)
         self.refresh_list()
+        self._update_status()
 
     # ------------------------------------------------------------------ UI
 
@@ -105,7 +107,7 @@ class ConfigStudioPage(QWidget):
         header = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(2)
-        title = QLabel("配置工作台")
+        title = QLabel("配置列表")
         title.setObjectName("PageTitle")
         self.status_label = QLabel("选择左侧配置开始编辑")
         self.status_label.setObjectName("PageSub")
@@ -123,6 +125,8 @@ class ConfigStudioPage(QWidget):
         self.save_btn.clicked.connect(self.save)
         self.save_as_btn = _ghost("另存为")
         self.save_as_btn.clicked.connect(self.save_as)
+        self.cancel_btn = _ghost("取消编辑")
+        self.cancel_btn.clicked.connect(self.cancel_edit)
         self.validate_btn = _ghost("校验")
         self.validate_btn.clicked.connect(self.validate)
         self.use_btn = _ghost("使用此配置")
@@ -130,7 +134,7 @@ class ConfigStudioPage(QWidget):
         self.delete_btn = QPushButton("删除")
         self.delete_btn.setObjectName("DangerButton")
         self.delete_btn.clicked.connect(self.delete_config)
-        for button in (self.import_btn, self.save_btn, self.save_as_btn,
+        for button in (self.import_btn, self.save_btn, self.save_as_btn, self.cancel_btn,
                        self.validate_btn, self.use_btn, self.delete_btn):
             header.addWidget(button)
         header.addWidget(self.new_btn)
@@ -160,7 +164,7 @@ class ConfigStudioPage(QWidget):
         self.tabs = QTabWidget()
         self.visual_tab = self._build_visual_tab()
         self.source_tab = self._build_source_tab()
-        self.methods_palette = MethodsPalette()
+        self.methods_palette = MethodsPalette(self.state.custom_methods)
         self.methods_palette.insert_requested.connect(self._insert_snippet)
         self.tabs.addTab(self.visual_tab, "可视化编辑")
         self.tabs.addTab(self.source_tab, "YAML / JSON 源码")
@@ -340,7 +344,7 @@ class ConfigStudioPage(QWidget):
         self.request_list = QListWidget()
         self.request_list.currentRowChanged.connect(self._on_request_selected)
         request_list_card.add(self.request_list, 1)
-        for label, slot in [("+ 新增", self._add_request), ("复制", self._duplicate_request),
+        for label, slot in [("＋ 新增模块", self.open_module_picker), ("复制", self._duplicate_request),
                             ("删除", self._remove_request), ("上移", lambda: self._move_request(-1)),
                             ("下移", lambda: self._move_request(1))]:
             button = _ghost(label)
@@ -745,6 +749,83 @@ class ConfigStudioPage(QWidget):
         if self.doc is not None:
             self.use_config.emit(str(self.doc.path))
 
+    # ------------------------------------------------------------ 模块化新增 / 取消编辑
+
+    def open_module_picker(self) -> None:
+        if self.doc is None:
+            QMessageBox.information(self, "没有配置", "请先选择或新建一个配置。")
+            return
+        dialog = ChoiceDialog(
+            "新增模块",
+            "选择要添加的模块类型；解析、断言会添加到当前选中的请求。",
+            [
+                {"icon": "⇄", "title": "请求", "desc": "新增一个 HTTP 请求（方法、URL、Body、Headers）", "value": "request"},
+                {"icon": "◈", "title": "解析", "desc": "新增解码/解密步骤，或从响应中提取字段", "value": "parse"},
+                {"icon": "✓", "title": "断言", "desc": "新增 if 条件、结果和原因，命中后结束请求", "value": "assertion"},
+                {"icon": "ƒ", "title": "常见方法", "desc": "打开方法面板并新增自定义 Python 方法", "value": "method"},
+            ],
+            self,
+        )
+        if not dialog.exec():
+            return
+        choice = dialog.selected
+        if choice == "request":
+            self._add_request()
+        elif choice == "parse":
+            self._choose_parse_module()
+        elif choice == "assertion":
+            self._add_assertion_module()
+        elif choice == "method":
+            self.tabs.setCurrentIndex(2)
+            self.methods_palette.open_new_custom()
+
+    def _choose_parse_module(self) -> None:
+        if not self._ensure_current_request():
+            return
+        dialog = ChoiceDialog(
+            "解析模块",
+            "解析分为两步：先解码响应，再按字段名提取；可以只添加其中一步。",
+            [
+                {"icon": "⌘", "title": "解码 / 解密步骤", "desc": "Hex/Base64/JSON/DES/AES/RSA/正则等", "value": "decode"},
+                {"icon": "⌕", "title": "字段提取", "desc": "JSON 路径、正则、表达式或固定值", "value": "extract"},
+            ],
+            self,
+        )
+        if not dialog.exec():
+            return
+        if dialog.selected == "decode":
+            self.request_editor._add_decode()
+        else:
+            self.request_editor._add_extract()
+
+    def _add_assertion_module(self) -> None:
+        if not self._ensure_current_request():
+            return
+        self.request_editor._add_check()
+
+    def _ensure_current_request(self) -> bool:
+        requests = self.working.get("requests") or []
+        if not (0 <= self.current_request_index < len(requests)):
+            QMessageBox.warning(self, "没有选中请求", "请先在左侧请求列表中选择一个请求。")
+            return False
+        return True
+
+    def cancel_edit(self) -> None:
+        if self.doc is None:
+            return
+        if self.doc.dirty:
+            answer = QMessageBox.question(
+                self, "取消编辑",
+                "放弃当前未保存的修改，并重新加载磁盘上的配置？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        path = self.doc.path
+        self.load_path(str(path))
+        self.status_label.setText(f"{path.name}  ·  已取消未保存修改")
+
     def confirm_discard(self) -> bool:
         if self.doc is None or not self.doc.dirty:
             return True
@@ -1048,7 +1129,11 @@ class ConfigStudioPage(QWidget):
         self._update_status()
 
     def _update_status(self) -> None:
-        if self.doc is None:
+        has_doc = self.doc is not None
+        for button in (self.save_btn, self.save_as_btn, self.cancel_btn,
+                       self.validate_btn, self.use_btn, self.delete_btn):
+            button.setEnabled(has_doc)
+        if not has_doc:
             self.status_label.setText("选择左侧配置开始编辑")
             self.dirty_badge.set_status("muted", "无配置")
             return

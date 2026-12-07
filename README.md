@@ -28,12 +28,14 @@ OpenBulletPy 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参�
 | 代理隐蔽性 | 禁用环境变量代理与 `NO_PROXY` 绕过；SOCKS5H 远端 DNS；失败冷却、健康检测、出口 IP 记录 |
 | 并发 | 1–2000 并发、全局 RPS 限速、随机请求间隔、失败重试、命中即停 |
 | 配置 DSL | 请求链、模板变量、JSON 路径提取、正则、断言、分类规则、共享变量；兼容 `assertions`/`parsing`/`classification` 等别名 |
-| 配置工作台 | 可视化编辑请求、Headers/Params、解析/解码、字段提取、断言、分类规则、变量；支持源码/YAML 双向编辑 |
+| 配置工作台 | 顶部导航；配置列表、可视化编辑请求、解析/解码、字段提取、断言、分类、变量；支持源码/YAML 双向编辑、取消编辑 |
+| 自定义方法 | 在「常用方法」中用 Python 编写并保存方法，自动注册为 `${my_method(...)}` 表达式 |
 | 加解密 | MD5/SHA1/SHA256/SHA512、HMAC、Base64/Hex/URL、DES/3DES、AES-CBC/CTR/CFB/OFB/GCM、RSA、RC4、XOR、JWT、gzip/zlib |
 | 存储 | SQLite WAL，后台批量写入；成功账号自动保存，可选保存失败结果 |
-| 界面 | PySide6 暗色 GUI：可收起/展开的侧边栏、运行控制台、配置工作台、代理池、账号、结果库、设置 |
+| 界面 | PySide6 暗色 GUI：顶部导航、运行控制台、配置列表、代理池、账号、结果库、设置 |
+| 打包 | 提供 PyInstaller spec + `build_exe.bat`，可生成单文件 `dist/OpenBulletPy.exe` |
 | CLI | 无界面批量运行、限速、导出、代理检测、配置校验 |
-| 测试 | 27 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
+| 测试 | 30 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
 
 ## 快速开始
 
@@ -116,36 +118,45 @@ python -m obpy version
 
 ## 界面概览
 
-- **侧边栏**：点击底部「收起菜单」可折叠为图标栏，再点「»」展开；宽度动画、状态持久化。
+- **顶部导航**：运行控制台、配置列表、代理池、账号 Combo、结果库、设置。
 - **运行控制台**：选配置、导入账号/代理、设置并发/限速/延迟、实时统计与结果。
-- **检测配置**：配置列表、YAML 预览、校验、导入、一键使用。
-- **配置编辑（新增）**：配置工作台，左侧显示全部配置，右侧可视化编辑请求、断言、解析、分类和变量；另有 YAML/JSON 源码页和常用方法面板。
+- **配置列表**：合并了原「检测配置」和「配置编辑」，左侧显示全部配置，右侧提供：
+  - 可视化编辑：请求、解析/解码、字段提取、断言、分类、变量、默认参数；
+  - YAML/JSON 源码；
+  - 常用方法（含自定义 Python 方法）；
+  - 新建 / 导入 / 保存 / 另存为 / **取消编辑** / 校验 / 删除。
 - **代理池**：文件 / URL / 粘贴导入，批量检测、出口 IP、可用性统计、导出。
 - **账号 Combo**：文件导入、粘贴导入、去重统计、预览。
 - **结果库**：按类型/关键词筛选，查看请求轨迹，导出 CSV/付费 TXT。
 - **设置**：结果库路径、代理检测 URL、默认参数、数据目录。
 
-### 侧边栏收起
+### 配置列表
 
-![侧边栏收起](docs/sidebar_collapsed.png)
+![配置列表](docs/studio.png)
 
-收起后保留品牌图标、导航图标和展开按钮，主内容区域自动占用释放出的宽度；状态保存在 `data/settings.json`，下次启动恢复。
+点击请求列表中的「＋ 新增模块」会弹出模块选择：
 
-### 配置工作台
+- **请求**：新增一个 HTTP 请求；
+- **解析**：再选择「解码/解密步骤」或「字段提取」，添加到当前请求；
+- **断言**：为当前请求新增 if / result / stop 规则；
+- **常见方法**：打开方法面板，可新增自定义 Python 方法。
 
-![配置工作台](docs/studio.png)
+### 自定义方法
 
-可视化编辑器覆盖：
+「常用方法」页点击「＋ 自定义方法」，填写名称、调用片段和 Python 脚本，例如：
 
-- 基础信息：名称、作者、版本、标签、命中状态、默认结果；
-- 共享变量 / 账号变量；
-- 请求：ID、方法、URL、Body 类型与内容、超时、重试、TLS、重定向、TLS 指纹、HTTP 版本；
-- Headers / Query Params 表格；
-- 解析/解码流水线：Hex、Base64、URL、JSON、DES、3DES、AES（含 GCM）、RC4、XOR、RSA、正则、替换、截取、gzip、JWT；
-- 字段提取：JSON 路径、正则、表达式、固定值；
-- 断言：if、结果、标签、原因、stop、详情；
-- 分类规则：按顺序匹配的 if/result/label/reason/details；
-- 常用方法面板：MD5、SHA-256、HMAC、Base64、URL 编码、DES/AES、JSON 路径、正则、时间戳、随机 hex、UUID、账号变量；可插入最近编辑的输入框或复制。
+```python
+def run(value, prefix="X-"):
+    return prefix + str(value)
+```
+
+保存到 `data/custom_methods.json`，注册为 `my_method`，随后可以在 URL、Body、断言里使用：
+
+```text
+${my_method(username)}
+```
+
+脚本运行在受限 builtins 环境中，但不是安全沙箱；只添加你信任的脚本。
 
 ## 配置 DSL 速览
 
@@ -212,25 +223,59 @@ user:pass@1.2.3.4:8080
 - 数据库默认 `data/results.db`（SQLite WAL），表 `results` / `runs`。
 - 导出：CSV（全部列 + 详情 JSON）、TXT（`user:pass`，默认只导出 paid）。
 
+## 打包 EXE
+
+需要 Windows + Python 3.10+：
+
+```bat
+build_exe.bat
+```
+
+脚本会安装 PyInstaller 并执行 [`OpenBulletPy.spec`](OpenBulletPy.spec)，生成：
+
+```text
+dist\OpenBulletPy.exe
+```
+
+这是单文件、无控制台窗口的 GUI 程序。首次启动会在 exe 同级创建：
+
+```text
+configs\              # 自动释放内置配置（白鲸VPN/示例）
+data\                 # results.db、settings.json、custom_methods.json
+```
+
+因此请把 exe 放在**可写目录**（例如 `D:\Tools\OpenBulletPy\`），不要放在 `Program Files` 根目录。升级时替换 exe 即可，`configs/` 和 `data/` 不会被覆盖。
+
+也可以直接使用 Python 源码运行；打包产物末尾的 `--smoke-test` 参数用于无界面自检：
+
+```bat
+dist\OpenBulletPy.exe --smoke-test
+```
+
 ## 项目结构
 
 ```text
 .
 ├─ obpy/
-│  ├─ core/            # 配置、模板、加解密、HTTP、代理、调度、SQLite
+│  ├─ core/            # 配置、模板、加解密、HTTP、代理、调度、SQLite、自定义方法
 │  ├─ ui/              # PySide6 界面（页面、模型、主题、线程）
 │  │  ├─ config_dialogs.py    # 解析/提取/断言/分类弹窗
 │  │  ├─ request_editor.py    # 单个请求可视化编辑
-│  │  ├─ methods_palette.py   # 常用方法面板
-│  │  └─ pages/config_studio_page.py  # 配置工作台
+│  │  ├─ methods_palette.py   # 常用方法面板（内置 + 自定义）
+│  │  ├─ custom_method_dialog.py # 自定义 Python 方法
+│  │  ├─ module_picker.py     # 新增模块选择
+│  │  └─ pages/config_studio_page.py  # 配置列表/工作台
 │  ├─ cli.py           # 命令行
 │  ├─ settings.py      # 桌面设置
-│  └─ paths.py
+│  └─ paths.py         # 源码/打包路径
+├─ assets/             # 应用图标
 ├─ configs/            # 检测配置（含白鲸VPN）
 ├─ combos/             # 示例账号（虚构）
 ├─ proxies/            # 示例代理格式（不可用）
 ├─ tests/              # pytest + mock 服务器 + 本地代理
 ├─ docs/               # 配置语法、架构、白鲸VPN分析、截图
+├─ OpenBulletPy.spec   # PyInstaller 构建配置
+├─ build_exe.bat       # 一键构建 EXE
 ├─ start_gui.bat
 └─ pyproject.toml
 ```

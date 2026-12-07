@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import traceback
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -16,7 +16,7 @@ from .main_window import MainWindow
 from .theme import STYLE
 
 
-def run_gui() -> int:
+def run_gui(smoke_test: bool = False) -> int:
     install_asyncio_policy()
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
@@ -39,11 +39,14 @@ def run_gui() -> int:
     sys.excepthook = excepthook
     window = MainWindow(AppSettings.load())
     window.show()
+    if smoke_test:
+        # 打包后无控制台，用离屏冒烟测试验证 Qt/依赖可加载并自动退出。
+        QTimer.singleShot(1200, app.quit)
     return app.exec()
 
 
 def main() -> int:
-    return run_gui()
+    return run_gui("--smoke-test" in sys.argv)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,38 @@ QFrame#Sidebar {
     background: #12151c;
     border-right: 1px solid #202631;
 }
+QFrame#TopBar {
+    background: #12151c;
+    border-bottom: 1px solid #202631;
+}
+QLabel#TopBrandTitle {
+    font-size: 18px;
+    font-weight: 700;
+    color: #f2f5fa;
+    letter-spacing: 0.5px;
+}
+QLabel#TopBrandSub {
+    font-size: 10px;
+    color: #6f7a90;
+}
+QPushButton#TopNavButton {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: #8b94a7;
+    padding: 9px 12px;
+    font-size: 13px;
+}
+QPushButton#TopNavButton:hover {
+    background: #1a202b;
+    color: #d7deea;
+}
+QPushButton#TopNavButton:checked {
+    background: #1c2636;
+    color: #ffffff;
+    font-weight: 600;
+    border-bottom: 2px solid #4f8cff;
+}
 QLabel#BrandTitle {
     font-size: 20px;
     font-weight: 700;

@@ -4,7 +4,7 @@
 
 ```text
 ┌───────────────────────────── GUI (PySide6) / CLI ─────────────────────────────┐
-│  RunPage / ConfigPage / ProxyPage / ComboPage / ResultsPage / SettingsPage     │
+│  RunPage / ConfigStudioPage / ProxyPage / ComboPage / ResultsPage / SettingsPage│
 │  RunnerThread(QThread)  →  asyncio event loop                                  │
 └──────────────────────────────────┬─────────────────────────────────────────────┘
                                    │
@@ -40,10 +40,13 @@
 | `obpy/core/proxies.py` | 代理解析、URL 拉取、轮换池、冷却 |
 | `obpy/core/engine.py` | 并发队列、限速、重试、统计、落库 |
 | `obpy/core/storage.py` | SQLite schema、后台批量写入、查询/导出 |
+| `obpy/core/custom_methods.py` | 自定义 Python 方法持久化、执行与模板注册 |
 | `obpy/ui/config_dialogs.py` | 解析步骤、提取规则、断言/分类弹窗 |
 | `obpy/ui/request_editor.py` | 单请求可视化编辑（URL/Body/Headers/解析/断言） |
-| `obpy/ui/methods_palette.py` | 常用方法片段面板 |
-| `obpy/ui/pages/config_studio_page.py` | 配置工作台：列表/表单/源码/保存 |
+| `obpy/ui/methods_palette.py` | 常用方法片段面板 + 自定义方法管理 |
+| `obpy/ui/custom_method_dialog.py` | 自定义方法脚本编辑与测试 |
+| `obpy/ui/module_picker.py` | 新增模块选择（请求/解析/断言/常见方法） |
+| `obpy/ui/pages/config_studio_page.py` | 配置列表：列表/表单/源码/模块化新增/取消编辑 |
 | `obpy/ui/runner_thread.py` | asyncio 引擎放入 QThread，信号回 GUI |
 | `obpy/ui/pages/*` | 各页面 |
 
@@ -113,7 +116,7 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - `RunnerThread` 内创建 asyncio loop；引擎回调直接 `Signal.emit`，Qt 自动排队到 GUI 线程。
 - `stop/pause/resume` 由 GUI 调 `loop.call_soon_threadsafe(engine.request_*)`。
 - 关闭窗口时先停止并等待线程，再关闭 `ResultStore`。
-- 侧边栏 224px ↔ 64px 使用 `QPropertyAnimation` 动画；收起时只保留品牌图标、导航图标和展开按钮，状态写入 `settings.json`。
+- 主窗口使用顶部导航栏（运行控制台/配置列表/代理池/账号/结果库/设置），内容区为 `QStackedWidget`。
 
 ## 7. 性能取舍
 
@@ -122,23 +125,36 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - **结果写库异步化**：批量提交，避免 SQLite 锁等待拖慢网络协程。
 - **GUI 表格上限**：实时表 2000 行，完整数据在 SQLite 查询页。
 
-## 8. 配置工作台
+## 8. 配置列表与模块化编辑
 
-「配置编辑」页面分为三块：
+原「检测配置」和「配置编辑」已合并为顶部导航中的 **配置列表**：
 
 1. **全部配置**：左侧列表展示 `configs/` 下所有 YAML/JSON，支持搜索、新建、导入、删除；
-2. **可视化编辑**：基础信息、共享/账号变量、请求列表 + 单请求编辑器、分类规则；
+2. **可视化编辑**：基础信息、默认参数、共享/账号变量、请求列表 + 单请求编辑器、分类规则；
 3. **源码 / 常用方法**：YAML/JSON 源码可直接编辑并应用；常用方法面板可把 `${md5(password)}`、
    `${des_decrypt(...)}`、JSON 路径、断言条件等片段插入最近编辑的输入框。
+
+辅助操作：
+
+- 请求列表的「＋ 新增模块」弹出请求 / 解析 / 断言 / 常见方法四类模块；
+- 「解析」再细分解码步骤与字段提取；
+- 「取消编辑」丢弃未保存修改并从磁盘重新加载；
+- 「常用方法」支持用 Python 编写 `run(...)` 并保存为 `${name(...)}` 表达式。
 
 `ConfigDocument` 保留原始 dict（包括未知字段），可视化编辑只更新已知键；保存前统一
 `normalize_config_data()` + `config_from_dict()` 校验，因此手写配置和可视化编辑不会互相破坏。
 `assertions`/`checks`、`parsing`/`extract`、`classification`/`classify` 等别名在加载时归一化，
 这也让老配置和不同习惯的配置都能进入同一个表单。
 
-## 9. 限制与后续方向
+## 9. 打包
+
+`OpenBulletPy.spec` 使用 PyInstaller 生成单文件无控制台 `dist/OpenBulletPy.exe`。
+`obpy/paths.py` 在 `sys.frozen` 时把 `APP_ROOT` 指向 exe 所在目录，数据/配置写在 exe 同级，
+首次启动会把 `_MEIPASS` 中内置的 `configs/` 示例复制到外部目录。`--smoke-test` 用于打包后自检。
+
+## 10. 限制与后续方向
 
 - 不解析 OpenBullet `.loli` 配置，需要手工迁移为 YAML。
 - 没有浏览器自动化/验证码识别；纯 HTTP 接口检测。
 - 付费/免费规则是配置级表达式，不是硬编码；不同站点可写不同 `classify`。
-- 可扩展：代理订阅自动刷新、Discord/Webhook 通知、多配置队列、PyInstaller 打包、指标 Prometheus。
+- 可扩展：代理订阅自动刷新、Discord/Webhook 通知、多配置队列、指标 Prometheus。

@@ -81,7 +81,7 @@ class RunPage(QWidget):
         root.addLayout(header)
 
         # 配置
-        config_card = Card("检测配置", "支持 YAML / JSON")
+        config_card = Card("接口配置", "支持 YAML / JSON")
         row = QHBoxLayout()
         row.setSpacing(8)
         self.config_combo = QComboBox()
@@ -375,7 +375,7 @@ class RunPage(QWidget):
             self.settings.save()
 
     def _import_config(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "导入检测配置", str(CONFIG_DIR),
+        path, _ = QFileDialog.getOpenFileName(self, "导入接口配置", str(CONFIG_DIR),
                                               "配置 (*.yaml *.yml *.json);;所有文件 (*)")
         if not path:
             return
@@ -504,7 +504,7 @@ class RunPage(QWidget):
             return
         config_path = self.selected_config_path()
         if not config_path:
-            QMessageBox.warning(self, "缺少配置", "请先选择或导入一个检测配置。")
+            QMessageBox.warning(self, "缺少配置", "请先选择或导入一个接口配置。")
             return
         try:
             config = load_config(config_path)

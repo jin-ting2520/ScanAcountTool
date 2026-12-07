@@ -12,13 +12,14 @@ from . import APP_NAME, __version__
 from .core.combos import load_combos
 from .core.compat import install_asyncio_policy
 from .core.config import ConfigError, load_config
+from .core.custom_methods import CustomMethodStore
 from .core.engine import CheckEngine, EngineError, EngineSettings
 from .core.http_client import check_proxy
 from .core.models import Proxy
 from .core.proxies import fetch_text, load_proxies, parse_proxy_lines
 from .core.storage import ResultStore
 from .core.util import human_duration, iso_now
-from .paths import DEFAULT_DB_PATH
+from .paths import CUSTOM_METHODS_PATH, DEFAULT_DB_PATH
 
 
 def _configure_stdout() -> None:
@@ -32,6 +33,10 @@ def _configure_stdout() -> None:
 def main(argv: list[str] | None = None) -> int:
     _configure_stdout()
     install_asyncio_policy()
+    try:
+        CustomMethodStore(CUSTOM_METHODS_PATH).load()
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(prog="obpy", description=f"{APP_NAME} {__version__}")
     sub = parser.add_subparsers(dest="command")
 

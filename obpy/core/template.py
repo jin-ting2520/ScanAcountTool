@@ -466,3 +466,12 @@ def register_helper(name: str, function: Callable[..., Any]) -> None:
     """供插件/扩展注册自定义表达式函数。"""
     _HELPERS[name] = function
     _GLOBALS[name] = function
+
+
+def unregister_helper(name: str) -> None:
+    _HELPERS.pop(name, None)
+    _GLOBALS.pop(name, None)
+
+
+def helper_names() -> set[str]:
+    return set(_HELPERS)
