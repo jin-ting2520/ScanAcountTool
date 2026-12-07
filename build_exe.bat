@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Build OpenBulletPy EXE
+title Build ScanAccountTool EXE
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
     echo Creating virtual environment...
@@ -11,11 +11,11 @@ echo Installing build dependencies...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt pyinstaller
 if errorlevel 1 goto :fail
-echo Building dist\OpenBulletPy.exe ...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean OpenBulletPy.spec
+echo Building dist\ScanAccountTool.exe ...
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean ScanAccountTool.spec
 if errorlevel 1 goto :fail
 echo.
-echo Build OK: dist\OpenBulletPy.exe
+echo Build OK: dist\ScanAccountTool.exe
 pause
 exit /b 0
 :fail

@@ -1,10 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller one-file build for OpenBulletPy.
+"""PyInstaller one-file build for ScanAccountTool.
 
 Run from the project root with:
-    .venv\\Scripts\\python.exe -m PyInstaller --noconfirm --clean OpenBulletPy.spec
+    .venv\\Scripts\\python.exe -m PyInstaller --noconfirm --clean ScanAccountTool.spec
 
-Output: dist/OpenBulletPy.exe
+Output: dist/ScanAccountTool.exe
 """
 
 from PyInstaller.utils.hooks import collect_all
@@ -46,7 +46,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="OpenBulletPy",
+    name="ScanAccountTool",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

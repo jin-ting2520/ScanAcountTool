@@ -19,12 +19,12 @@ from .theme import STYLE
 
 
 def _set_windows_app_id() -> None:
-    """让 Windows 任务栏按 OpenBulletPy 而不是 python/pyinstaller 归组和取图标。"""
+    """让 Windows 任务栏按 ScanAccountTool 而不是 python/pyinstaller 归组和取图标。"""
     if sys.platform != "win32":
         return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "OpenBulletPy.Desktop.1"
+            "ScanAccountTool.Desktop.1"
         )
     except Exception:  # noqa: BLE001
         pass
@@ -58,8 +58,8 @@ def run_gui(smoke_test: bool = False) -> int:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
-    app.setOrganizationName("OpenBulletPy")
-    app.setDesktopFileName("OpenBulletPy")
+    app.setOrganizationName("ScanAccountTool")
+    app.setDesktopFileName("ScanAccountTool")
     app.setPalette(_dark_palette())
     app_icon = make_icon()
     app.setWindowIcon(app_icon)

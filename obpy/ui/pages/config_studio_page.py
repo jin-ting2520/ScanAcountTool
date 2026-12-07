@@ -69,7 +69,7 @@ def _new_request(index: int = 1) -> dict[str, Any]:
         "id": f"request_{index}",
         "method": "GET",
         "url": "https://example.com/api",
-        "headers": {"User-Agent": "OpenBulletPy/1.0"},
+        "headers": {"User-Agent": "ScanAccountTool/1.0"},
         "params": {},
         "body_type": "auto",
         "decode": [],
@@ -314,6 +314,35 @@ class ConfigStudioPage(QWidget):
         vars_card.add(vars_hint)
         layout.addWidget(vars_card)
 
+        # 结果输出：把选定字段组装成 JSON 或字符串，写入 details_json
+        output_card = Card("结果输出", "把提取字段组装为 JSON 或文本，保存到结果 details_json 的 output 字段")
+        output_grid = QGridLayout()
+        output_grid.setHorizontalSpacing(8)
+        output_grid.setVerticalSpacing(7)
+        self.output_format_combo = QComboBox()
+        for label, value in [("不输出", ""), ("JSON 对象", "json"), ("文本", "text")]:
+            self.output_format_combo.addItem(label, value)
+        self.output_format_combo.currentIndexChanged.connect(self._on_output_format_changed)
+        self.output_fields_edit = QLineEdit()
+        self.output_fields_edit.setPlaceholderText("字段名，逗号分隔；留空表示全部提取字段")
+        self.output_template_edit = QLineEdit()
+        self.output_template_edit.setPlaceholderText("文本模板，例如 ${email} | ${nickname}")
+        output_grid.addWidget(QLabel("格式"), 0, 0)
+        output_grid.addWidget(self.output_format_combo, 0, 1)
+        output_grid.addWidget(QLabel("字段"), 1, 0)
+        output_grid.addWidget(self.output_fields_edit, 1, 1)
+        output_grid.addWidget(QLabel("模板"), 2, 0)
+        output_grid.addWidget(self.output_template_edit, 2, 1)
+        output_card.add_layout(output_grid)
+        output_hint = QLabel(
+            "JSON：按字段名生成对象；文本：优先使用模板，否则输出 key=value 多行。"
+            "结果表格列不变，输出可在结果详情和原始 JSON 中查看。"
+        )
+        output_hint.setObjectName("Tiny")
+        output_hint.setWordWrap(True)
+        output_card.add(output_hint)
+        layout.addWidget(output_card)
+
         # 请求编辑（请求列表固定在左侧，避免长表单滚动后找不到切换入口）
         requests_card = Card("请求编辑", "每个请求可以有自己的解码、解析和断言")
         self.request_editor = RequestEditor()
@@ -373,6 +402,8 @@ class ConfigStudioPage(QWidget):
         self.default_result_combo.currentIndexChanged.connect(self._mark_dirty)
         self.shared_table.itemChanged.connect(self._mark_dirty)
         self.variables_table.itemChanged.connect(self._mark_dirty)
+        self.output_fields_edit.textChanged.connect(self._mark_dirty)
+        self.output_template_edit.textChanged.connect(self._mark_dirty)
         self.classify_table.itemChanged.connect(self._mark_dirty)
         for widget in (self.default_timeout_spin, self.default_retries_spin,
                        self.default_retry_delay_spin, self.default_verify_combo,
@@ -528,6 +559,13 @@ class ConfigStudioPage(QWidget):
             self._set_combo_text(self.default_body_type_combo, str(defaults.get("body_type") or "auto"))
             self._fill_vars(self.shared_table, data.get("shared_variables") or {})
             self._fill_vars(self.variables_table, data.get("variables") or {})
+            output = data.get("output") or {}
+            self.output_format_combo.setCurrentIndex(
+                max(0, self.output_format_combo.findData(str(output.get("format") or "")))
+            )
+            self.output_fields_edit.setText(", ".join(str(item) for item in (output.get("fields") or [])))
+            self.output_template_edit.setText(str(output.get("template") or ""))
+            self._on_output_format_changed()
             self.classify_rules = [
                 dict(rule) for rule in (data.get("classify") or []) if isinstance(rule, dict)
             ]
@@ -587,6 +625,18 @@ class ConfigStudioPage(QWidget):
         data["defaults"] = defaults
         data["shared_variables"] = self._read_vars(self.shared_table)
         data["variables"] = self._read_vars(self.variables_table)
+        output_format = self.output_format_combo.currentData()
+        if output_format:
+            output: dict[str, Any] = {"format": output_format}
+            fields = [item.strip() for item in self.output_fields_edit.text().split(",") if item.strip()]
+            if fields:
+                output["fields"] = fields
+            template = self.output_template_edit.text().strip()
+            if template and output_format == "text":
+                output["template"] = template
+            data["output"] = output
+        else:
+            data.pop("output", None)
         data["classify"] = copy.deepcopy(self.classify_rules)
         self.working = data
         if self.doc is not None:
@@ -1150,6 +1200,14 @@ class ConfigStudioPage(QWidget):
         elif isinstance(editor, QLineEdit):
             editor.insert(snippet)
         self.status_label.setText("已插入方法片段")
+
+    def _on_output_format_changed(self, *_args) -> None:
+        fmt = self.output_format_combo.currentData() if hasattr(self, "output_format_combo") else ""
+        if hasattr(self, "output_fields_edit"):
+            self.output_fields_edit.setEnabled(bool(fmt))
+            self.output_template_edit.setEnabled(fmt == "text")
+        if not self._loading:
+            self._mark_dirty()
 
     def _mark_dirty(self, *_args) -> None:
         if self._loading or self.doc is None:

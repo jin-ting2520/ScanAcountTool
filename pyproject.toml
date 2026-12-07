@@ -3,13 +3,13 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "openbulletpy"
+name = "scanaccounttool"
 version = "1.0.1"
 description = "OpenBullet 风格的 Python 异步接口测试与账号检测工具（PySide6 + curl_cffi + SQLite）"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-authors = [{name = "OpenBulletPy contributors"}]
+authors = [{name = "ScanAccountTool contributors"}]
 keywords = ["openbullet", "api-testing", "account-checker", "asyncio", "pyqt", "pyside6"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -31,8 +31,8 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 
 [project.scripts]
 obpy = "obpy.cli:main"
-openbulletpy = "obpy.cli:main"
-openbulletpy-gui = "obpy.ui.app:main"
+scanaccounttool = "obpy.cli:main"
+scanaccounttool-gui = "obpy.ui.app:main"
 
 [tool.setuptools.packages.find]
 include = ["obpy*"]

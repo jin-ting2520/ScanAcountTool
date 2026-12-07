@@ -71,6 +71,7 @@ class Config:
     classify: list[dict[str, Any]] = field(default_factory=list)
     default_result: str = "valid"
     default_label: str = "有效"
+    output: dict[str, Any] = field(default_factory=dict)
     source_path: str = ""
     sha256: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
@@ -100,6 +101,8 @@ class Config:
             f"请求数: {len(self.requests)}  |  结果规则: {len(self.classify)}",
             f"SHA256: {self.sha256[:16]}...",
         ]
+        if self.output:
+            lines.append(f"结果输出: {self.output.get('format', 'json')}")
         if self.description:
             lines += ["", self.description]
         return "\n".join(lines)
@@ -213,6 +216,33 @@ def normalize_config_data(data: dict[str, Any]) -> dict[str, Any]:
     if "defaults" not in data and "options" in data:
         data["defaults"] = data.pop("options")
 
+    raw_output = data.get("output")
+    if raw_output is None:
+        raw_output = data.pop("result_output", None)
+    if raw_output:
+        if not isinstance(raw_output, dict):
+            raise ConfigError("output 必须是对象")
+        output = dict(raw_output)
+        fmt = str(output.get("format") or "json").strip().lower()
+        if fmt not in ("json", "text"):
+            raise ConfigError("output.format 只支持 json 或 text")
+        output["format"] = fmt
+        fields = output.get("fields")
+        if fields is not None:
+            if isinstance(fields, str):
+                fields = [item.strip() for item in fields.split(",") if item.strip()]
+            if not isinstance(fields, list) or any(not isinstance(item, str) for item in fields):
+                raise ConfigError("output.fields 必须是字段名列表")
+            output["fields"] = [item.strip() for item in fields if item.strip()]
+        template = output.get("template")
+        if template is not None and not isinstance(template, str):
+            raise ConfigError("output.template 必须是字符串")
+        if template:
+            _check_template_variables(template, "output.template")
+        data["output"] = output
+    else:
+        data.pop("output", None)
+
     metadata = _as_dict(data.get("metadata"))
     if metadata:
         for key in ("author", "version", "tags", "description"):
@@ -231,7 +261,6 @@ def normalize_config_data(data: dict[str, Any]) -> dict[str, Any]:
     data.setdefault("default_result", "valid")
     data.setdefault("default_label", "有效")
     data.setdefault("hit_statuses", ["paid"])
-
     if isinstance(data["tags"], str):
         data["tags"] = [item.strip() for item in data["tags"].split(",") if item.strip()]
     if isinstance(data["hit_statuses"], str):
@@ -517,6 +546,7 @@ def config_from_dict(data: dict[str, Any], source_path: str = "") -> Config:
         classify=classify,
         default_result=default_result,
         default_label=str(data.get("default_label") or "有效"),
+        output=_as_dict(data.get("output")),
         source_path=source_path,
         sha256=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
         raw=data,
@@ -610,7 +640,7 @@ def new_config_data(name: str) -> dict[str, Any]:
                 "id": "request_1",
                 "method": "GET",
                 "url": "https://example.com/api",
-                "headers": {"User-Agent": "OpenBulletPy/1.0"},
+                "headers": {"User-Agent": "ScanAccountTool/1.0"},
                 "params": {},
                 "body_type": "auto",
                 "decode": [],

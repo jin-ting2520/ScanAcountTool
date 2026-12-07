@@ -187,7 +187,7 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 
 ## 11. 打包
 
-`OpenBulletPy.spec` 使用 PyInstaller 生成单文件无控制台 `dist/OpenBulletPy.exe`。
+`ScanAccountTool.spec` 使用 PyInstaller 生成单文件无控制台 `dist/ScanAccountTool.exe`。
 `obpy/paths.py` 在 `sys.frozen` 时把 `APP_ROOT` 指向 exe 所在目录，数据/配置写在 exe 同级，
 首次启动会把 `_MEIPASS` 中内置的 `configs/` 示例复制到外部目录。`--smoke-test` 用于打包后自检。
 

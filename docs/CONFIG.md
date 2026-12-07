@@ -225,7 +225,30 @@ extract:
 
 缺失字段返回 `null`。提取结果会写入上下文，后续请求/规则可直接用 `${token}`、`${email}`。
 
-## 6. 失败断言（checks）
+## 6. 结果输出（output）
+
+把选定的提取字段组装成 JSON 或文本，保存到 SQLite `results.details_json` 的 `output` 字段，不改变结果表格列。
+
+```yaml
+output:
+  format: json
+  fields: [email, nickname, abstract]
+```
+
+```yaml
+output:
+  format: text
+  template: "${email} | ${nickname} | ${abstract}"
+```
+
+- `format` 支持 `json` / `text`；
+- JSON 模式按 `fields` 生成对象；
+- `fields` 留空时使用全部提取字段；
+- 文本模式优先使用 `template`，没有模板时输出 `key=value` 多行；
+- 输出可在结果详情「自定义输出」和原始 JSON 中查看；
+- 输出中的敏感 key 仍会按现有规则脱敏。
+
+## 7. 失败断言（checks）
 
 ```yaml
 checks:
@@ -243,7 +266,7 @@ checks:
 - `stop` 默认 `true`；设为 `false` 会记录但继续后续请求（最终 classify 可覆盖）。
 - 触发后立即结束该 combo，不再发后续请求。
 
-## 7. 全局分类（classify）
+## 8. 全局分类（classify）
 
 按顺序匹配，命中即返回；无 `if` 的规则相当于 `else`。
 
@@ -266,7 +289,7 @@ classify:
 `result` 会写入 SQLite 的 `status`，`label` 写入展示名称。
 `hit_statuses` 里的状态会标记 `hit=1`，默认 `paid`。
 
-## 8. 上下文变量
+## 9. 上下文变量
 
 运行时表达式可访问：
 
@@ -287,14 +310,14 @@ classify:
 | `<request.id>` | 该请求 decode 后的结果 |
 | 提取字段 | `extract` 的结果 |
 
-## 9. 完整示例
+## 10. 完整示例
 
 见：
 
 - [`configs/whitewhale_vpn.yaml`](../configs/whitewhale_vpn.yaml)（DES + 两段请求 + 套餐分类）
 - [`configs/example_json_api.yaml`](../configs/example_json_api.yaml)（简单 JSON API）
 
-## 10. 自定义方法
+## 11. 自定义方法
 
 顶部导航「常用方法」页面支持新增自定义 Python 方法；新增时会默认填入一个完整示例：
 
@@ -330,9 +353,9 @@ requests:
 > 它不是安全沙箱，只添加和运行你自己信任的脚本，不要导入来源不明的 `custom_methods.json`。
 > 模板表达式本身仍禁止 `import`，这里的 import 仅限自定义方法脚本。
 
-## 11. 与 OpenBullet 的差异
+## 12. 与 OpenBullet 的差异
 
-| 能力 | OpenBullet | OpenBulletPy |
+| 能力 | OpenBullet | ScanAccountTool |
 | --- | --- | --- |
 | 运行环境 | .NET / C# | Python 3.10+ |
 | HTTP | HttpClient | libcurl（curl_cffi），HTTP/2、TLS 指纹 |

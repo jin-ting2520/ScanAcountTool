@@ -56,6 +56,30 @@ def test_free_account(whale_config):
     assert result.hit is False
 
 
+def test_custom_json_and_text_output(whale_config):
+    config, _ = whale_config
+    config.output = {"format": "json", "fields": ["email", "nickname", "abstract"]}
+    result = _run(config, "paid@test", "paidpass")
+    output = result.details["output"]
+    assert output["email"] == "paid@test"
+    assert output["nickname"] == "paid"
+    assert output["abstract"] == "VIP会员 30 天"
+
+    config.output = {"format": "text", "template": "${email} | ${abstract}"}
+    result = _run(config, "free@test", "freepass")
+    assert result.details["output"] == "free@test | 免费用户"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = ResultStore(Path(tmp) / "output.db")
+        try:
+            store.submit(result)
+            store.flush()
+            saved = store.query_results(limit=1)[0]
+            assert saved["details"]["output"] == "free@test | 免费用户"
+        finally:
+            store.close()
+
+
 def test_invalid_account(whale_config):
     config, _ = whale_config
     result = _run(config, "bad@test", "wrong")

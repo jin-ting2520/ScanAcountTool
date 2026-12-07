@@ -29,6 +29,24 @@ _RESULT_LABELS = {
 }
 
 
+def _build_custom_output(config: Config, context: dict[str, Any],
+                         extracted: dict[str, Any]) -> Any:
+    """按配置的 output 规则，把提取字段组装成 JSON 或字符串。"""
+    spec = config.output or {}
+    if not spec:
+        return None
+    fmt = str(spec.get("format") or "json").lower()
+    fields = [str(item) for item in (spec.get("fields") or []) if str(item).strip()]
+    names = fields or list(extracted.keys())
+    if fmt == "json":
+        return {name: context.get(name, extracted.get(name)) for name in names}
+    template = str(spec.get("template") or "").strip()
+    if template:
+        return render_text(template, context)
+    return "\n".join(f"{name}={render_text(context.get(name, extracted.get(name)), context)}"
+                     for name in names)
+
+
 class ConfigRunner:
     def __init__(self, config: Config):
         self.config = config
@@ -86,6 +104,9 @@ class ConfigRunner:
                 "requests": request_meta,
                 "decoded": decode_details or {},
             }
+            custom_output = _build_custom_output(self.config, context, extracted_all)
+            if custom_output is not None:
+                details["output"] = _mask_secrets(custom_output)
             details = json_safe(details)
             result = CheckResult(
                 combo=combo,

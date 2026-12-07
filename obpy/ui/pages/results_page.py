@@ -248,6 +248,12 @@ class ResultDetailDialog(QDialog):
             lines.append("<h3 style='color:#c8d0de'>提取字段</h3>")
             lines.append(f"<pre style='color:#9fb0c7;font-family:Consolas,monospace'>"
                          f"{html.escape(json_dumps(extracted, indent=2))}</pre>")
+        output = details.get("output") if isinstance(details, dict) else None
+        if output is not None:
+            lines.append("<h3 style='color:#c8d0de'>自定义输出</h3>")
+            rendered = output if isinstance(output, str) else json_dumps(output, indent=2)
+            lines.append(f"<pre style='color:#c9d1de;font-family:Consolas,monospace;white-space:pre-wrap'>"
+                         f"{html.escape(rendered)}</pre>")
         browser.setHtml("".join(lines))
         return browser
 

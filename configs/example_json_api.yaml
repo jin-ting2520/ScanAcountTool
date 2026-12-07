@@ -3,7 +3,7 @@ name: 示例 JSON API
 description: >-
   一个最小示例：POST JSON 到 httpbin.org/anything，读取回显字段并按用户名前缀分类。
   该配置用于演示 DSL；httpbin 是公共测试服务，请勿发送真实敏感数据。
-author: OpenBulletPy
+author: ScanAccountTool
 version: "1.0"
 tags: [示例, JSON, httpbin]
 hit_statuses: [paid]
@@ -15,7 +15,7 @@ defaults:
   verify_tls: true
 
 variables:
-  ua: "OpenBulletPy/1.0 (interface-test)"
+  ua: "ScanAccountTool/1.0 (interface-test)"
 
 requests:
   - id: echo
@@ -28,7 +28,7 @@ requests:
     body:
       username: "${username}"
       password: "${password}"
-      client: "OpenBulletPy"
+      client: "ScanAccountTool"
     body_type: json
     decode:
       - type: json

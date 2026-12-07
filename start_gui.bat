@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title OpenBulletPy
+title ScanAccountTool
 cd /d "%~dp0"
 if exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" -m obpy gui
@@ -9,7 +9,7 @@ if exist ".venv\Scripts\python.exe" (
 )
 if errorlevel 1 (
     echo.
-    echo OpenBulletPy failed to start.
+    echo ScanAccountTool failed to start.
     echo Please install dependencies:
     echo   python -m venv .venv
     echo   .venv\Scripts\python.exe -m pip install -r requirements.txt

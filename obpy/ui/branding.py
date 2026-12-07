@@ -23,10 +23,10 @@ def make_pixmap(size: int) -> QPixmap:
     painter.setPen(Qt.PenStyle.NoPen)
     painter.drawRoundedRect(0, 0, size, size, size * 0.24, size * 0.24)
     painter.setPen(QColor("#ffffff"))
-    font = QFont("Segoe UI", int(size * 0.42))
+    font = QFont("Segoe UI", int(size * 0.38))
     font.setBold(True)
     painter.setFont(font)
-    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "OB")
+    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "SA")
     painter.end()
     return pixmap
 

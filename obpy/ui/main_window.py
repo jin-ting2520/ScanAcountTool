@@ -74,7 +74,7 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(logo)
         brand = QVBoxLayout()
         brand.setSpacing(0)
-        title = QLabel("OpenBulletPy")
+        title = QLabel("ScanAccountTool")
         title.setObjectName("TopBrandTitle")
         sub = QLabel("接口测试 · 账号检测")
         sub.setObjectName("TopBrandSub")

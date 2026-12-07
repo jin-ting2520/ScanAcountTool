@@ -5,7 +5,7 @@ description: >-
   响应为 DES/ECB/PKCS5Padding + hex 传输，Key 为 "google.com" 前 8 字节（即 "google.c"）。
   账号类型判定复刻 App 内 UserInfo.isVip() 的字节码逻辑：myPack 中存在
   id == "pack" 且 val == "vip" 的项即为有效付费，否则为免费无效。
-author: OpenBulletPy
+author: ScanAccountTool
 version: "1.0"
 tags:
   - 白鲸VPN

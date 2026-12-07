@@ -1,4 +1,4 @@
-# OpenBulletPy
+# ScanAccountTool
 
 > 受 [OpenBullet](https://github.com/openbullet/openbullet) 启发的 **Python 异步接口测试 / 账号检测工具**。
 > 桌面端使用 PySide6，HTTP 引擎使用 libcurl（curl_cffi），结果落盘 SQLite。
@@ -9,7 +9,7 @@
 
 ## 这个项目做了什么
 
-OpenBulletPy 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参数」四部分：
+ScanAccountTool 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参数」四部分：
 
 - **配置**：YAML / JSON 描述请求链、响应解码、字段提取、失败判定和账号分类；
 - **账号**：`user:pass` 或 `email:password` 文本，自动去重；
@@ -40,9 +40,10 @@ OpenBulletPy 把一个检测任务拆成「配置 + 账号 + 代理 + 并发参�
 | 加解密 | MD5/SHA1/SHA256/SHA512、HMAC、Base64/Hex/URL、DES/3DES、AES-CBC/CTR/CFB/OFB/GCM、RSA、RC4、XOR、JWT、gzip/zlib |
 | 存储 | SQLite WAL，后台批量写入；成功账号自动保存，可选保存失败结果 |
 | 界面 | PySide6 暗色 GUI：顶部导航、多任务运行控制台、配置列表、常用方法、代理池、账号、结果库、设置 |
-| 打包 | 提供 PyInstaller spec + `build_exe.bat`，可生成单文件 `dist/OpenBulletPy.exe` |
+| 打包 | 提供 PyInstaller spec + `build_exe.bat`，可生成单文件 `dist/ScanAccountTool.exe` |
 | CLI | 无界面批量运行、限速、导出、代理检测、配置校验 |
-| 测试 | 38 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
+| 结果输出 | 按配置把指定提取字段组装成 JSON 或文本，写入数据库 `details_json.output`，不改变结果表格列 |
+| 测试 | 39 个单元/集成测试；本地 mock 服务器覆盖 付费 / 免费 / 无效 和三种代理 |
 
 ## 快速开始
 
@@ -184,6 +185,27 @@ python -m obpy version
 - 调试不会写入结果库，但会真实发送 HTTP 请求。
 
 ![配置调试](docs/debug.png)
+
+### 结果输出
+
+配置可以把提取字段组装成 JSON 或字符串，保存到数据库 `details_json.output`，结果表格列保持固定，不动态加列：
+
+```yaml
+output:
+  format: json
+  fields: [email, nickname, abstract]
+```
+
+```yaml
+output:
+  format: text
+  template: "${email} | ${nickname} | ${abstract}"
+```
+
+- `fields` 留空时使用全部提取字段；
+- `format: text` 时优先使用 `template`，否则输出 `key=value` 多行；
+- 保存在结果详情「自定义输出」和原始 JSON 中；
+- 不会新增数据库列，也不会改变结果表格列。
 
 ### 解析/解码类型
 
@@ -328,10 +350,10 @@ user:pass@1.2.3.4:8080
 build_exe.bat
 ```
 
-脚本会安装 PyInstaller 并执行 [`OpenBulletPy.spec`](OpenBulletPy.spec)，生成：
+脚本会安装 PyInstaller 并执行 [`ScanAccountTool.spec`](ScanAccountTool.spec)，生成：
 
 ```text
-dist\OpenBulletPy.exe
+dist\ScanAccountTool.exe
 ```
 
 这是单文件、无控制台窗口的 GUI 程序。首次启动会在 exe 同级创建：
@@ -341,12 +363,12 @@ configs\              # 自动释放内置配置（白鲸VPN/示例）
 data\                 # results.db、settings.json、custom_methods.json
 ```
 
-因此请把 exe 放在**可写目录**（例如 `D:\Tools\OpenBulletPy\`），不要放在 `Program Files` 根目录。升级时替换 exe 即可，`configs/` 和 `data/` 不会被覆盖。
+因此请把 exe 放在**可写目录**（例如 `D:\Tools\ScanAccountTool\`），不要放在 `Program Files` 根目录。升级时替换 exe 即可，`configs/` 和 `data/` 不会被覆盖。
 
 也可以直接使用 Python 源码运行；打包产物末尾的 `--smoke-test` 参数用于无界面自检：
 
 ```bat
-dist\OpenBulletPy.exe --smoke-test
+dist\ScanAccountTool.exe --smoke-test
 ```
 
 > **Windows 任务栏图标**：程序启动时会设置 `AppUserModelID`，并从 `assets/icon.ico` 加载多尺寸图标。如果替换旧 exe 后任务栏仍显示旧图标，这是 Windows 图标缓存：取消固定/重新固定任务栏图标，或重启资源管理器（`taskkill /f /im explorer.exe & start explorer.exe`）即可。
@@ -373,7 +395,7 @@ dist\OpenBulletPy.exe --smoke-test
 ├─ proxies/            # 示例代理格式（不可用）
 ├─ tests/              # pytest + mock 服务器 + 本地代理
 ├─ docs/               # 配置语法、架构、白鲸VPN分析、截图
-├─ OpenBulletPy.spec   # PyInstaller 构建配置
+├─ ScanAccountTool.spec   # PyInstaller 构建配置
 ├─ build_exe.bat       # 一键构建 EXE
 ├─ start_gui.bat
 └─ pyproject.toml
