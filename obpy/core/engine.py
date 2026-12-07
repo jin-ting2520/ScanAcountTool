@@ -96,6 +96,7 @@ class CheckEngine:
         proxy_api_url: str = "",
         proxy_fetch_each: bool = True,
         proxy_default_scheme: str = "http",
+        proxy_sources: list[tuple[str, str]] | None = None,
     ) -> None:
         self.config = config
         self.combos = list(combos)
@@ -108,16 +109,27 @@ class CheckEngine:
         self.on_done = on_done
         self.proxy_api_url = proxy_api_url
         self.proxy_default_scheme = proxy_default_scheme
+        self.proxy_sources = list(proxy_sources or [])
+        if proxy_api_url and not self.proxy_sources:
+            self.proxy_sources = [(proxy_api_url, proxy_default_scheme)]
 
         self.run_id = uuid.uuid4().hex
         self.runner = ConfigRunner(config)
         self.stats = RunStats(total=len(self.combos))
         fetcher = None
-        if proxy_api_url:
+        if self.proxy_sources:
             async def _fetch() -> list[Proxy]:
-                return await fetch_proxies_from_url(
-                    proxy_api_url, default_scheme=self.proxy_default_scheme
-                )
+                collected: list[Proxy] = []
+                for source_url, scheme in self.proxy_sources:
+                    try:
+                        collected.extend(
+                            await fetch_proxies_from_url(
+                                source_url, default_scheme=scheme
+                            )
+                        )
+                    except Exception:  # noqa: BLE001
+                        continue
+                return collected
 
             fetcher = _fetch
         self.pool = ProxyPool(
@@ -167,7 +179,7 @@ class CheckEngine:
     async def run(self) -> dict[str, Any]:
         if not self.combos:
             raise EngineError("没有可检测的账号")
-        if self.settings.use_proxy and not self.proxies and not self.proxy_api_url:
+        if self.settings.use_proxy and not self.proxies and not self.proxy_sources:
             raise EngineError("已启用代理，但代理列表和代理 URL 都为空")
 
         self._running = True

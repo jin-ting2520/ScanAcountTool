@@ -54,7 +54,7 @@ from ..widgets import Badge, Card, LogView, StatCard
 PROXY_MODES = [
     ("直连（不使用代理）", "none"),
     ("默认代理 URL（代理池）", "default"),
-    ("代理池已有代理", "pool"),
+    ("代理池已配置代理", "pool"),
     ("代理文件", "file"),
     ("URL 列表（导入一次）", "url_list"),
     ("直接请求 URL（动态）", "url_api"),
@@ -912,7 +912,7 @@ class RunPage(QWidget):
         if task.proxy_mode == "none":
             return "直连（未启用代理）"
         if task.proxy_mode == "pool":
-            return f"代理池已有 {len(self.state.proxies)} 个代理（协议以代理自身 scheme 为准）"
+            return f"代理池已配置 {len(self.state.proxies)} 个代理（协议以代理自身 scheme 为准）"
         if task.proxy_mode == "default":
             url = self.settings.default_proxy_url
             return f"{protocol} 默认 URL：{url}" if url else f"{protocol} 默认 URL 未设置"
@@ -1040,7 +1040,7 @@ class RunPage(QWidget):
         if task.running:
             return
         config = load_config(task.config_path)
-        proxies, api_url, fetch_each = self._resolve_proxies(task)
+        proxies, proxy_sources, fetch_each = self._resolve_proxies(task)
         task.settings.use_proxy = task.proxy_mode != "none"
         task.proxies = list(proxies)
         task.status = "运行中"
@@ -1062,9 +1062,9 @@ class RunPage(QWidget):
             list(proxies),
             task.settings,
             self.state.storage,
-            proxy_api_url=api_url,
             proxy_fetch_each=fetch_each,
             proxy_default_scheme=task.proxy_protocol,
+            proxy_sources=proxy_sources,
             parent=self,
         )
         task.runner = runner
@@ -1081,20 +1081,34 @@ class RunPage(QWidget):
             self.detail_status.setText("运行中…")
             self._update_stats_view(task)
 
-    def _resolve_proxies(self, task: RunTask) -> tuple[list[Proxy], str, bool]:
+    def _configured_remote_sources(self) -> list[tuple[str, str]]:
+        sources: list[tuple[str, str]] = []
+        for source in self.settings.remote_proxy_sources:
+            if not isinstance(source, dict) or not source.get("enabled", True):
+                continue
+            url = str(source.get("url", "")).strip()
+            protocol = str(source.get("protocol", "http")).lower()
+            if protocol not in ("http", "socks4", "socks5"):
+                protocol = "http"
+            if url:
+                sources.append((url, protocol))
+        return sources
+
+    def _resolve_proxies(self, task: RunTask) -> tuple[list[Proxy], list[tuple[str, str]], bool]:
         mode = task.proxy_mode
         protocol = task.proxy_protocol
         if mode == "none":
-            return [], "", False
+            return [], [], False
         if mode == "pool":
-            if not self.state.proxies:
-                raise ValueError("代理池为空，请先在「代理池」页面导入代理")
-            return list(self.state.proxies), "", False
+            sources = self._configured_remote_sources()
+            if not self.state.proxies and not sources:
+                raise ValueError("代理池为空；请先导入代理或配置远程代理源")
+            return list(self.state.proxies), sources, False
         if mode == "default":
             url = self.settings.default_proxy_url.strip()
             if not url:
                 raise ValueError("代理方式为默认 URL，但代理池页面未设置默认代理 URL")
-            return [], url, False
+            return [], [(url, protocol)], False
         if mode == "file":
             source = task.proxy_file.strip()
             if not source:
@@ -1102,7 +1116,7 @@ class RunPage(QWidget):
             result = load_proxies(source, default_scheme=protocol)
             if not result.proxies:
                 raise ValueError(f"代理文件没有有效代理：{source}")
-            return result.proxies, "", False
+            return result.proxies, [], False
         source = task.proxy_urls.get(protocol, "").strip()
         if mode == "url_list":
             if not source:
@@ -1110,11 +1124,11 @@ class RunPage(QWidget):
             result = parse_proxy_lines(fetch_text(source), default_scheme=protocol)
             if not result.proxies:
                 raise ValueError(f"代理 URL 没有解析到有效代理：{source}")
-            return result.proxies, "", False
+            return result.proxies, [(source, protocol)], False
         if mode == "url_api":
             if not source:
                 raise ValueError(f"请填写 {protocol.upper()} 的动态代理 URL")
-            return [], source, True
+            return [], [(source, protocol)], True
         raise ValueError(f"未知代理方式: {mode}")
 
     def stop_current_task(self) -> None:

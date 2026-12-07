@@ -35,6 +35,7 @@ class RunnerThread(QThread):
         proxy_api_url: str = "",
         proxy_fetch_each: bool = True,
         proxy_default_scheme: str = "http",
+        proxy_sources: list[tuple[str, str]] | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -46,6 +47,7 @@ class RunnerThread(QThread):
         self.proxy_api_url = proxy_api_url
         self.proxy_fetch_each = proxy_fetch_each
         self.proxy_default_scheme = proxy_default_scheme
+        self.proxy_sources = list(proxy_sources or [])
         self.engine: CheckEngine | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pending_stop = False
@@ -68,6 +70,7 @@ class RunnerThread(QThread):
                 proxy_api_url=self.proxy_api_url,
                 proxy_fetch_each=self.proxy_fetch_each,
                 proxy_default_scheme=self.proxy_default_scheme,
+                proxy_sources=self.proxy_sources,
             )
             self.run_started.emit(self.engine.run_id)
             summary = self._loop.run_until_complete(self.engine.run())

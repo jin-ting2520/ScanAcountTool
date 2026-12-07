@@ -106,6 +106,36 @@ def test_dynamic_proxy_pool_fetches_on_demand():
     asyncio.run(run())
 
 
+def test_proxy_pool_requests_url_again_after_all_dead():
+    import asyncio
+
+    first = Proxy.parse("http://127.0.0.1:1")
+    second = Proxy.parse("socks5://127.0.0.1:2")
+    calls = 0
+
+    async def run():
+        nonlocal calls
+
+        async def fetch():
+            nonlocal calls
+            calls += 1
+            return [second] if calls >= 2 else [first]
+
+        pool = ProxyPool([first], fetcher=fetch, fetch_each=False, fetch_interval=0,
+                         dead_after=3)
+        acquired = await pool.acquire(wait=False)
+        assert acquired is not None and acquired.key == first.key
+        for _ in range(3):
+            await pool.release(acquired, ok=False, error="banned")
+        assert pool.stats()["dead"] == 1
+        replacement = await pool.acquire(wait=False)
+        assert replacement is not None
+        assert replacement.key == second.key
+        assert calls >= 2
+
+    asyncio.run(run())
+
+
 def test_combo_parse():
     combo = Combo.parse_line("user@example.com:pa:ss:word", line_no=3)
     assert combo is not None

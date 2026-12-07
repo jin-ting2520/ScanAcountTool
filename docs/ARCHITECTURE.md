@@ -143,8 +143,9 @@ SQLite WAL，`results` 与 `runs` 两张表。写入在单独线程中批量执�
 - 代理池页面支持多条远程源，每行保存 `url`、`protocol`、`enabled`；
 - 「测试并导入」按行协议解析无 scheme 的 `ip:port`，去重后加入代理池；
 - 远程源配置保存到 `AppSettings.remote_proxy_sources`（`data/settings.json`）；
-- 运行任务可选择「代理池已有代理」，直接使用导入后的代理池；
-- 任务代理方式：直连 / 默认代理 URL / 代理池已有代理 / 代理文件 / URL 列表（一次性）/ 直接请求 URL（动态）；
+- 运行任务可选择「代理池已配置代理」，直接使用导入后的代理池；
+- 代理池内所有代理 dead 后，`ProxyPool` 通过 `fetcher` 重新请求已配置的远程源 URL（URL 列表 / 动态 URL / 默认 URL / 代理池远程源）；
+- 任务代理方式：直连 / 默认代理 URL / 代理池已配置代理 / 代理文件 / URL 列表（一次性）/ 直接请求 URL（动态）；
 - HTTP / SOCKS4 / SOCKS5 在 `RunTask.proxy_urls` 中各保留一个独立 URL；无 scheme 的 `ip:port` 按 `RunTask.proxy_protocol` 解析，显式 scheme 优先；
 - 代理池页面的 `default_proxy_url` 是运行任务「默认代理 URL」的兜底值。
 
